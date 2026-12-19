@@ -14,7 +14,7 @@ const METRICS = {
   watchMinutes: { label: 'Watch time', help: 'YouTube minutes watched per day' },
 };
 
-const st = { days: 28, platform: 'all', metric: 'views', data: null, loading: false };
+const st = { days: 28, platform: 'all', metric: 'views', data: null, loading: false, poll: null };
 
 function delta(cur, prev) {
   if (cur == null || prev == null || prev === 0) return '';
@@ -158,6 +158,9 @@ export function mountInsights({ api, toast, setTab }) {
     try {
       st.data = await api(`/api/insights?days=${st.days}&platform=${st.platform}${fresh ? '&fresh=1' : ''}`);
       render();
+      clearTimeout(st.poll);
+      // Accounts still loading in the background: look again in a minute (stored data only, no live fetch)
+      if (st.data.pending?.length) st.poll = setTimeout(() => { if (!root.classList.contains('hidden')) load(); }, 60_000);
     } catch (e) {
       if (e.message !== 'Please log in') { $('#insBody', root).innerHTML = `<div class="panel"><p class="error-text">${esc(e.message)}</p></div>`; }
     } finally {
@@ -172,7 +175,8 @@ export function mountInsights({ api, toast, setTab }) {
     const mins = Math.round((Date.now() - o.generatedAt) / 60000);
     const ago = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
     const span = o.dates[0] ? `${new Date(o.dates[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} to ${new Date(o.dates.at(-1)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. ` : '';
-    $('#insUpdated', root).textContent = `${span}Updated ${ago}. Refreshes automatically every ${o.refreshEveryHours || 6} hours.${o.queued ? ` ${o.queued} more account${o.queued > 1 ? 's' : ''} updating in the background, ready in a few minutes.` : ''}`;
+    const waiting = o.pending?.length || 0;
+    $('#insUpdated', root).textContent = `${span}Updated ${ago}. Refreshes automatically every ${o.refreshEveryHours || 6} hours.${waiting ? ` ${waiting} account${waiting > 1 ? 's are' : ' is'} still loading in the background; this page updates by itself.` : ''}`;
 
     if (!o.accounts.length) {
       body.innerHTML = `<div class="panel onboarding"><h2>No accounts in Insights</h2><p class="muted">Connect your YouTube, Facebook and Instagram accounts, or turn on Analytics for them in Settings.</p><div class="ob-actions"><button class="btn primary" data-goto="accounts">Connect accounts</button><button class="btn" data-goto="settings">Open Settings</button></div></div>`;

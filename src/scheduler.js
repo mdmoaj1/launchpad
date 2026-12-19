@@ -24,7 +24,7 @@ export async function runScheduler(env) {
       ORDER BY p.scheduled_at ASC
       LIMIT ?2`
   ).bind(t, limit).all();
-  if (!results.length) return;
+  if (!results.length) return 0;
 
   let base;
   try {
@@ -35,6 +35,7 @@ export async function runScheduler(env) {
     throw e;
   }
   for (const row of results) await runTarget(env, base, row);
+  return results.length;
 }
 
 async function runTarget(env, base, row) {

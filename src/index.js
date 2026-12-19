@@ -116,10 +116,14 @@ export default {
   },
 
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(runScheduler(env).catch((e) => console.error('scheduler:', e)));
-    // Once a day (first run after 00:05 UTC) record follower counts for growth history
-    if (new Date(_event.scheduledTime).getUTCMinutes() % 15 === 5) ctx.waitUntil(dailySnapshots(env).catch((e) => console.error('snapshots:', e)));
-    // Refresh stored analytics in the background: one stale report (older than 6 hours) every 2 minutes
-    if (new Date(_event.scheduledTime).getUTCMinutes() % 2 === 1) ctx.waitUntil(refreshStaleReports(env).catch((e) => console.error('analytics refresh:', e)));
+    const minute = new Date(_event.scheduledTime).getUTCMinutes();
+    ctx.waitUntil((async () => {
+      let published = 0;
+      try { published = await runScheduler(env); } catch (e) { console.error('scheduler:', e); }
+      if (published) return; // publishing used this run's request budget
+      if (minute % 15 === 5) { try { await dailySnapshots(env); } catch (e) { console.error('snapshots:', e); } return; }
+      // Refresh stored analytics: one report per minute (each needs up to ~20 outside requests)
+      try { await refreshStaleReports(env, 1); } catch (e) { console.error('analytics refresh:', e); }
+    })());
   },
 };
