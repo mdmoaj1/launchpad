@@ -1,4 +1,5 @@
 import { googleAccessToken } from '../oauth.js';
+import { openStored } from '../storage.js';
 import { parseApi, permanent } from '../util.js';
 
 const clean = (s) => String(s || '').replace(/[<>]/g, '').trim();
@@ -28,8 +29,8 @@ export async function publish({ env, account, post, media, options, target }) {
     },
   };
 
-  const obj = await env.MEDIA.get(media.key);
-  if (!obj) throw permanent('The media file is missing from storage.');
+  const size = Number(media.size);
+  if (!size) throw permanent('The media file size is unknown; upload it again.');
 
   const token = await googleAccessToken(env, account);
   const init = await fetch(
@@ -39,7 +40,7 @@ export async function publish({ env, account, post, media, options, target }) {
       headers: {
         authorization: `Bearer ${token}`,
         'content-type': 'application/json; charset=UTF-8',
-        'x-upload-content-length': String(obj.size),
+        'x-upload-content-length': String(size),
         'x-upload-content-type': media.content_type,
       },
       body: JSON.stringify(metadata),
@@ -49,9 +50,11 @@ export async function publish({ env, account, post, media, options, target }) {
   const uploadUrl = init.headers.get('location');
   if (!uploadUrl) throw new Error('YouTube did not return an upload URL.');
 
-  // Stream the file from R2 to YouTube without buffering it in memory
-  const { readable, writable } = new FixedLengthStream(obj.size);
-  const pump = obj.body.pipeTo(writable);
+  // Stream the file from storage (Drive or R2) to YouTube without buffering it in memory
+  const src = await openStored(env, media.key);
+  if (!src) throw permanent('The media file is missing from storage.');
+  const { readable, writable } = new FixedLengthStream(size);
+  const pump = src.body.pipeTo(writable);
   const up = await fetch(uploadUrl, { method: 'PUT', headers: { 'content-type': media.content_type }, body: readable });
   await pump.catch(() => {});
   const video = await parseApi(up);

@@ -14,10 +14,11 @@ binding = "DB"
 database_name = "launchpad"
 database_id = "42ccc144-3415-4be5-a4e5-4bee3a61f3de"
 
-# Video / image storage (Cloudflare R2, 10 GB free)
-[[r2_buckets]]
-binding = "MEDIA"
-bucket_name = "launchpad-media"
+# File storage: by default uploads go to your Google Drive (free, no card needed).
+# To use Cloudflare R2 instead (needs a payment method on your Cloudflare account), uncomment:
+# [[r2_buckets]]
+# binding = "MEDIA"
+# bucket_name = "launchpad-media"
 
 # The scheduler checks for due posts every minute
 [triggers]

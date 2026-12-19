@@ -8,7 +8,7 @@ A personal dashboard that runs free on Cloudflare. Upload a video or image, pick
 | 🎬 Long video | Regular video | Page video | Reel |
 | 🖼️ Post | – | Photo or text/link post | Photo (JPEG) |
 
-**Stack:** Cloudflare Workers (API + dashboard), D1 (SQLite database), R2 (file storage), Cron Triggers (scheduler). No server to manage.
+**Stack:** Cloudflare Workers (API + dashboard), D1 (SQLite database), Cron Triggers (scheduler). Uploads are stored in **your Google Drive** (a "LaunchPad uploads" folder), so **no credit card is needed anywhere**. Optional: Cloudflare R2 storage instead (needs a payment method).
 
 ---
 
@@ -17,7 +17,8 @@ A personal dashboard that runs free on Cloudflare. Upload a video or image, pick
 1. **YouTube "private lock".** Videos uploaded through a *new, unaudited* Google API project are locked to **private**, and that lock can't be appealed. To post publicly, submit your project for the free **YouTube API Services audit** (form linked under step 3). Until it's approved, test with *Private* visibility. Default quota allows about 100 uploads a day.
 2. **Instagram** must be a **Business or Creator** account **linked to a Facebook Page**. Personal IG accounts can't publish through the API.
 3. **Meta app in Development mode** works fine for *your own* Pages and IG, because you're the app admin. You only need Meta App Review if other people will use it.
-4. **Cloudflare free plan** limits each request body to 100 MB. That's why uploads go up in 20 MB chunks, so files up to 5 GB work. Very large YouTube uploads stream straight from storage. If a big upload ever fails with a CPU-limit error in the logs, the $5/mo Workers Paid plan removes that limit.
+4. **Connect YouTube first.** Your Google account is also where files are stored, so uploads only work once a Google account is connected.
+5. **Big files:** your phone uploads straight to Google Drive in 16 MB chunks (files up to 5 GB). Publishing streams the file from Drive to each platform. If a very large YouTube upload ever fails with a CPU-limit error in the logs, the $5/mo Workers Paid plan removes that limit.
 
 ---
 
@@ -33,9 +34,6 @@ npx wrangler login
 # Database
 npx wrangler d1 create launchpad          # copy the database_id it prints into wrangler.toml
 npm run db:init                            # creates the tables
-
-# File storage (R2 asks you to add a payment method once; the first 10 GB are free)
-npx wrangler r2 bucket create launchpad-media
 
 # Secrets
 npx wrangler secret put ADMIN_PASSWORD     # your dashboard password (make it strong)
@@ -64,7 +62,7 @@ Open the URL, log in, then go to **Accounts → Setup info**. It shows the exact
 
 ## 3. Connect YouTube (Google)
 
-1. Go to https://console.cloud.google.com → create a project → **APIs & Services → Library** → enable **YouTube Data API v3**.
+1. Go to https://console.cloud.google.com → create a project → **APIs & Services → Library** → enable **YouTube Data API v3** *and* **Google Drive API** (Drive holds your uploads). No billing account is needed.
 2. **OAuth consent screen:** choose External, fill in the app name and your email. Add your Google account under **Test users**.
    - Then click **Publish app** (set it to "In production"). In "Testing" mode, Google expires your login every 7 days. Unverified is fine for personal use; you'll just click through a warning when you connect.
 3. **Credentials → Create credentials → OAuth client ID → Web application.** Authorized redirect URI:
@@ -74,7 +72,7 @@ Open the URL, log in, then go to **Accounts → Setup info**. It shows the exact
    npx wrangler secret put GOOGLE_CLIENT_ID
    npx wrangler secret put GOOGLE_CLIENT_SECRET
    ```
-5. In the dashboard: **Accounts → Connect YouTube**. To add another channel (e.g. a Brand account), connect again and pick that channel.
+5. In the dashboard: **Accounts → Connect YouTube**. Connect your **main** channel first: that Google account's Drive stores your uploads. To add another channel (e.g. a Brand account), connect again and pick that channel.
 6. **For public uploads:** request the audit at https://support.google.com/youtube/contact/yt_api_form (see the warning at the top).
 
 ---
@@ -90,6 +88,16 @@ Open the URL, log in, then go to **Accounts → Setup info**. It shows the exact
 ### Video tips that avoid rejections
 - MP4 (H.264 + AAC), 9:16 at 1080×1920 for Shorts and Reels.
 - YouTube Shorts: 3 minutes or less. Instagram Reels via the API: under 15 minutes, max 1 GB.
+
+## Deploy from your phone (no Termux needed)
+Wrangler can't run on Android (Termux), but Cloudflare can deploy straight from GitHub:
+1. Cloudflare dashboard → **Storage & databases → D1 → Create database** `launchpad`. Put its ID in `wrangler.toml`, then paste `schema.sql` into the database's **Console** and run it.
+2. **Workers & Pages → Create → Import a repository** → pick this repo → Deploy.
+3. Worker → **Settings → Variables and Secrets**: add the secrets listed above (type *Secret*).
+4. Set `PUBLIC_URL` in `wrangler.toml` to your workers.dev URL and push; it redeploys automatically.
+
+## Optional: Cloudflare R2 instead of Google Drive
+Uncomment the `[[r2_buckets]]` block in `wrangler.toml` and create the bucket (`npx wrangler r2 bucket create launchpad-media`). R2 needs a payment method on your Cloudflare account. Files then upload through the Worker in 20 MB parts.
 
 ## Local development
 
@@ -114,7 +122,8 @@ Note: Google and Meta can't fetch files from `localhost`, so real publishing onl
 src/index.js          routes
 src/auth.js           password login, signed session cookie
 src/oauth.js          Google + Meta sign-in, token refresh
-src/media.js          chunked uploads to R2, signed expiring media links
+src/media.js          uploads (Drive or R2), signed expiring media links
+src/storage.js        Google Drive / R2 storage
 src/posts.js          create / list / retry / reschedule / delete
 src/scheduler.js      the every-minute job, retries, locking
 src/publishers/       youtube.js, facebook.js, instagram.js

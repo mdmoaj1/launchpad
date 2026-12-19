@@ -1,9 +1,45 @@
 import { now } from './db.js';
+import { googleAccessToken } from './oauth.js';
+import { deleteStored, driveFileInfo, ensureDriveFolder, openStored, storageAccount } from './storage.js';
 import { b64urlDecodeStr, b64urlEncodeStr, err, json, randomId, readJson, requestOrigin, sign, verify } from './util.js';
 
 const MAX_BYTES = 5 * 1024 ** 3; // 5 GB
 
+const kindOf = (contentType) => (String(contentType).startsWith('video/') ? 'video' : 'image');
+
+async function saveMediaRow(env, key, filename, contentType, size) {
+  await env.DB.prepare('INSERT INTO media (key, filename, content_type, size, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(key, filename || null, contentType, size, kindOf(contentType), now()).run();
+}
+
+// ======================= Google Drive (default) =======================
+
+/** Gives the browser a short-lived Google token + folder so it can upload straight to your Drive. */
+export async function driveStart(request, env) {
+  const { contentType = '', size = 0 } = await readJson(request);
+  if (!/^(video|image)\//.test(contentType)) return err('Only video or image files are supported');
+  if (size > MAX_BYTES) return err('File is larger than 5 GB');
+  const acc = await storageAccount(env);
+  const token = await googleAccessToken(env, acc);
+  const folderId = await ensureDriveFolder(env, acc.id, token);
+  return json({ accessToken: token, folderId, accountId: acc.id });
+}
+
+export async function driveComplete(request, env) {
+  const { accountId, fileId, filename, contentType } = await readJson(request);
+  if (!accountId || !fileId) return err('Bad complete request');
+  const info = await driveFileInfo(env, accountId, fileId);
+  const key = `gd|${accountId}|${info.id}`;
+  const type = contentType || info.mimeType;
+  const size = Number(info.size || 0);
+  await saveMediaRow(env, key, filename || info.name, type, size);
+  return json({ key, kind: kindOf(type), size, url: await signedMediaUrl(env, requestOrigin(env, request), key, 6 * 3600, filename) });
+}
+
+// ======================= Cloudflare R2 (optional) =======================
+
 export async function mediaCreate(request, env) {
+  if (!env.MEDIA) return err('R2 storage is not set up; uploads go to Google Drive.');
   const { filename = 'file', contentType = '', size = 0 } = await readJson(request);
   if (!/^(video|image)\//.test(contentType)) return err('Only video or image files are supported');
   if (size > MAX_BYTES) return err('File is larger than 5 GB');
@@ -21,36 +57,34 @@ export async function mediaPart(request, env) {
   const key = u.searchParams.get('key');
   const uploadId = u.searchParams.get('uploadId');
   const part = Number(u.searchParams.get('part'));
-  if (!key || !uploadId || !(part >= 1 && part <= 10000)) return err('Bad part request');
+  if (!env.MEDIA || !key || !uploadId || !(part >= 1 && part <= 10000)) return err('Bad part request');
   if (!request.body) return err('Empty part');
-  const mpu = env.MEDIA.resumeMultipartUpload(key, uploadId);
-  const res = await mpu.uploadPart(part, request.body);
+  const res = await env.MEDIA.resumeMultipartUpload(key, uploadId).uploadPart(part, request.body);
   return json({ partNumber: res.partNumber, etag: res.etag });
 }
 
 export async function mediaComplete(request, env) {
   const { key, uploadId, parts, filename, contentType } = await readJson(request);
-  if (!key || !uploadId || !Array.isArray(parts) || !parts.length) return err('Bad complete request');
-  const mpu = env.MEDIA.resumeMultipartUpload(key, uploadId);
-  const obj = await mpu.complete(parts.sort((a, b) => a.partNumber - b.partNumber));
-  const kind = String(contentType).startsWith('video/') ? 'video' : 'image';
-  await env.DB.prepare('INSERT INTO media (key, filename, content_type, size, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(key, filename || null, contentType, obj.size, kind, now()).run();
-  return json({ key, kind, size: obj.size, url: await signedMediaUrl(env, requestOrigin(env, request), key, 6 * 3600, filename) });
+  if (!env.MEDIA || !key || !uploadId || !Array.isArray(parts) || !parts.length) return err('Bad complete request');
+  const obj = await env.MEDIA.resumeMultipartUpload(key, uploadId).complete(parts.sort((a, b) => a.partNumber - b.partNumber));
+  await saveMediaRow(env, key, filename, contentType, obj.size);
+  return json({ key, kind: kindOf(contentType), size: obj.size, url: await signedMediaUrl(env, requestOrigin(env, request), key, 6 * 3600, filename) });
 }
 
 export async function mediaAbort(request, env) {
   const { key, uploadId } = await readJson(request);
-  if (key && uploadId) await env.MEDIA.resumeMultipartUpload(key, uploadId).abort().catch(() => {});
+  if (env.MEDIA && key && uploadId) await env.MEDIA.resumeMultipartUpload(key, uploadId).abort().catch(() => {});
   return json({ ok: true });
 }
+
+// ======================= Signed public links =======================
 
 /** Time-limited public link so Meta's servers (and your browser) can fetch a file. */
 export async function signedMediaUrl(env, base, key, ttlSec = 6 * 3600, filename) {
   const exp = Math.floor(Date.now() / 1000) + ttlSec;
   const k = b64urlEncodeStr(key);
   const sig = await sign(env.SESSION_SECRET, `m.${k}.${exp}`);
-  const ext = key.split('.').pop();
+  const ext = (filename || '').split('.').pop() || 'bin';
   const name = (filename || `file.${ext}`).replace(/[^\w.-]+/g, '_').slice(-80);
   return `${base}/m/${k}.${exp}.${sig}/${name}`;
 }
@@ -63,48 +97,35 @@ export async function serveMedia(request, env) {
   if (!(await verify(env.SESSION_SECRET, `m.${k}.${exp}`, sig))) return new Response('Forbidden', { status: 403 });
   const key = b64urlDecodeStr(k);
 
+  const row = await env.DB.prepare('SELECT content_type, size FROM media WHERE key = ?').bind(key).first();
+  if (!row) return new Response('Not found', { status: 404 });
+
   if (request.method === 'HEAD') {
-    const head = await env.MEDIA.head(key);
-    if (!head) return new Response(null, { status: 404 });
-    const h = new Headers();
-    head.writeHttpMetadata(h);
-    h.set('content-length', String(head.size));
-    h.set('accept-ranges', 'bytes');
-    h.set('etag', head.httpEtag);
-    return new Response(null, { headers: h });
+    return new Response(null, {
+      headers: { 'content-type': row.content_type, 'content-length': String(row.size), 'accept-ranges': 'bytes' },
+    });
   }
 
-  const hasRange = request.headers.has('range');
-  const obj = await env.MEDIA.get(key, hasRange ? { range: request.headers } : undefined);
-  if (!obj) return new Response('Not found', { status: 404 });
+  const range = request.headers.get('range');
+  const src = await openStored(env, key, range);
+  if (!src) return new Response('Not found', { status: 404 });
 
   const headers = new Headers();
-  obj.writeHttpMetadata(headers);
-  headers.set('etag', obj.httpEtag);
+  headers.set('content-type', row.content_type);
   headers.set('accept-ranges', 'bytes');
   headers.set('cache-control', 'private, max-age=3600');
-
-  let status = 200;
-  if (hasRange && obj.range) {
-    let start, end;
-    if ('suffix' in obj.range) {
-      start = obj.size - obj.range.suffix;
-      end = obj.size - 1;
-    } else {
-      start = obj.range.offset ?? 0;
-      end = obj.range.length !== undefined ? start + obj.range.length - 1 : obj.size - 1;
-    }
-    headers.set('content-range', `bytes ${start}-${end}/${obj.size}`);
-    status = 206;
+  for (const h of ['content-length', 'content-range', 'etag']) {
+    const v = src.headers.get(h);
+    if (v) headers.set(h, v);
   }
-  return new Response(obj.body, { status, headers });
+  return new Response(src.body, { status: src.status === 206 ? 206 : 200, headers });
 }
 
-/** Delete a media file once no remaining post uses it. */
+/** Delete a stored file once no remaining post uses it. */
 export async function deleteMediaIfUnused(env, key) {
   if (!key) return;
   const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE media_key = ?').bind(key).first();
   if (used?.n) return;
-  await env.MEDIA.delete(key);
+  await deleteStored(env, key).catch((e) => console.error('delete media:', e.message));
   await env.DB.prepare('DELETE FROM media WHERE key = ?').bind(key).run();
 }

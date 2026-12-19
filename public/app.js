@@ -17,6 +17,7 @@ const state = {
   uploading: false,
   selected: new Set(JSON.parse(localStorageGet('lp.selected') || '[]')),
   filter: 'upcoming',
+  storage: 'drive',
 };
 
 function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -171,10 +172,102 @@ function uploadPart(url, blob, onProgress) {
   });
 }
 
+const DRIVE_CHUNK = 16 * 1024 * 1024; // must be a multiple of 256 KB
+
+function xhrPut(url, blob, headers, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    for (const [k, v] of Object.entries(headers || {})) xhr.setRequestHeader(k, v);
+    if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.onload = () => resolve(xhr);
+    xhr.onerror = () => reject(new Error('Network error during upload'));
+    xhr.send(blob);
+  });
+}
+
+/** Upload straight from the browser to the owner's Google Drive (resumable, chunked). */
+async function uploadToDrive(file, progress) {
+  const s = await api('/api/media/drive-start', { method: 'POST', body: { contentType: file.type, size: file.size } });
+  const init = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${s.accessToken}`,
+      'content-type': 'application/json; charset=UTF-8',
+      'x-upload-content-type': file.type,
+      'x-upload-content-length': String(file.size),
+    },
+    body: JSON.stringify({ name: file.name, mimeType: file.type, parents: [s.folderId] }),
+  });
+  if (!init.ok) {
+    const e = await init.json().catch(() => ({}));
+    throw new Error('Google Drive: ' + (e.error?.message || init.statusText));
+  }
+  const session = init.headers.get('location');
+  if (!session) throw new Error('Google Drive did not start the upload');
+
+  let offset = 0, fileId = null, fails = 0;
+  while (fileId === null) {
+    const end = Math.min(file.size, offset + DRIVE_CHUNK);
+    const chunk = file.slice(offset, end);
+    let xhr;
+    try {
+      xhr = await xhrPut(session, chunk, { 'content-range': `bytes ${offset}-${end - 1}/${file.size}` }, (n) => progress(offset + n));
+    } catch (e) { xhr = null; }
+
+    if (xhr && (xhr.status === 200 || xhr.status === 201)) {
+      fileId = JSON.parse(xhr.responseText).id;
+    } else if (xhr && xhr.status === 308) {
+      const r = xhr.getResponseHeader('range');
+      offset = r ? Number(r.split('-')[1]) + 1 : end;
+      fails = 0;
+    } else {
+      if (++fails > 4) throw new Error(`Upload to Google Drive failed${xhr ? ` (${xhr.status})` : ''}`);
+      await new Promise((r) => setTimeout(r, 1500 * fails));
+      // Ask Drive how much it already has, then continue from there
+      try {
+        const q = await xhrPut(session, null, { 'content-range': `bytes */${file.size}` });
+        if (q.status === 200 || q.status === 201) fileId = JSON.parse(q.responseText).id;
+        else if (q.status === 308) { const r = q.getResponseHeader('range'); offset = r ? Number(r.split('-')[1]) + 1 : 0; }
+      } catch {}
+    }
+  }
+  return api('/api/media/drive-complete', { method: 'POST', body: { accountId: s.accountId, fileId, filename: file.name, contentType: file.type } });
+}
+
+/** Upload through the Worker into Cloudflare R2 (only if R2 is set up). */
+async function uploadToR2(file, progress) {
+  const created = await api('/api/media/create', { method: 'POST', body: { filename: file.name, contentType: file.type, size: file.size } });
+  try {
+    const parts = [];
+    const total = Math.max(1, Math.ceil(file.size / CHUNK));
+    let done = 0;
+    for (let i = 0; i < total; i++) {
+      const blob = file.slice(i * CHUNK, Math.min(file.size, (i + 1) * CHUNK));
+      const url = `/api/media/part?key=${encodeURIComponent(created.key)}&uploadId=${encodeURIComponent(created.uploadId)}&part=${i + 1}`;
+      let res, tries = 0;
+      while (true) {
+        try { res = await uploadPart(url, blob, (loaded) => progress(done + loaded)); break; }
+        catch (e) { if (++tries >= 3) throw e; await new Promise((r) => setTimeout(r, 1500 * tries)); }
+      }
+      done += blob.size;
+      parts.push({ partNumber: res.partNumber, etag: res.etag });
+    }
+    return await api('/api/media/complete', { method: 'POST', body: { key: created.key, uploadId: created.uploadId, parts, filename: file.name, contentType: file.type } });
+  } catch (e) {
+    api('/api/media/abort', { method: 'POST', body: created }).catch(() => {});
+    throw e;
+  }
+}
+
 async function handleFile(file) {
   if (state.uploading) return toast('Wait for the current upload to finish');
   if (!/^(video|image)\//.test(file.type)) return toast('Choose a video or image file', 'bad');
   if (state.type !== 'post' && !file.type.startsWith('video/')) return toast('Shorts and long videos need a video file', 'bad');
+  if (state.storage === 'drive' && !state.accounts.some((a) => a.platform === 'youtube')) {
+    toast('Connect YouTube (your Google account) first. Uploads are stored in your Google Drive.', 'bad');
+    return setTab('accounts');
+  }
 
   if (file.type.startsWith('image/')) {
     try { file = await toJpeg(file); } catch { return toast('Could not read that image', 'bad'); }
@@ -185,37 +278,21 @@ async function handleFile(file) {
   state.uploading = true;
   const bar = $('#progressBar'); const txt = $('#progressText');
   $('#progress').classList.remove('hidden');
+  bar.style.width = '0%'; txt.textContent = 'Starting upload…';
   updateSubmit();
 
-  let created;
+  const progress = (sent) => {
+    const pct = Math.min(100, (sent / file.size) * 100);
+    bar.style.width = pct + '%';
+    txt.textContent = `Uploading ${pct.toFixed(0)}% · ${fmtSize(sent)} / ${fmtSize(file.size)}`;
+  };
+
   try {
-    created = await api('/api/media/create', { method: 'POST', body: { filename: file.name, contentType: file.type, size: file.size } });
-    const parts = [];
-    const total = Math.max(1, Math.ceil(file.size / CHUNK));
-    let done = 0;
-    for (let i = 0; i < total; i++) {
-      const blob = file.slice(i * CHUNK, Math.min(file.size, (i + 1) * CHUNK));
-      const url = `/api/media/part?key=${encodeURIComponent(created.key)}&uploadId=${encodeURIComponent(created.uploadId)}&part=${i + 1}`;
-      let res, tries = 0;
-      while (true) {
-        try {
-          res = await uploadPart(url, blob, (loaded) => {
-            const pct = Math.min(100, ((done + loaded) / file.size) * 100);
-            bar.style.width = pct + '%'; txt.textContent = `Uploading ${pct.toFixed(0)}% · ${fmtSize(done + loaded)} / ${fmtSize(file.size)}`;
-          });
-          break;
-        } catch (e) { if (++tries >= 3) throw e; await new Promise((r) => setTimeout(r, 1500 * tries)); }
-      }
-      done += blob.size;
-      parts.push({ partNumber: res.partNumber, etag: res.etag });
-    }
-    txt.textContent = 'Finishing…';
-    const fin = await api('/api/media/complete', { method: 'POST', body: { key: created.key, uploadId: created.uploadId, parts, filename: file.name, contentType: file.type } });
+    const fin = state.storage === 'r2' ? await uploadToR2(file, progress) : await uploadToDrive(file, progress);
     state.media = { key: fin.key, kind: fin.kind, url: fin.url, name: file.name, size: fin.size };
     bar.style.width = '100%'; txt.textContent = `✓ Uploaded · ${fmtSize(fin.size)}`;
     setTimeout(() => $('#progress').classList.add('hidden'), 1500);
   } catch (e) {
-    if (created) api('/api/media/abort', { method: 'POST', body: created }).catch(() => {});
     clearMedia();
     toast(e.message, 'bad');
   } finally {
@@ -515,6 +592,7 @@ async function loadSetup() {
       ${row('PUBLIC_URL', !!s.publicUrl, s.publicUrl ? '' : ' (using ' + esc(s.origin) + ')')}
       ${row('Google (YouTube) keys', s.google)}
       ${row('Meta (Facebook/Instagram) keys', s.meta)}
+      <div class="row"><span>File storage</span><span class="ok">${s.storage === 'r2' ? 'Cloudflare R2' : 'Google Drive'}</span></div>
       <p class="small muted" style="margin-top:12px">Paste these redirect URLs into Google Cloud and Meta:</p>
       <p class="small">Google: <code>${esc(s.redirects.google)}</code></p>
       <p class="small">Meta: <code>${esc(s.redirects.meta)}</code></p>
@@ -532,6 +610,7 @@ async function boot() {
   if (params.get('error')) toast(params.get('error'), 'bad');
   if (params.has('connected') || params.has('error')) history.replaceState(null, '', location.pathname + location.hash);
 
+  api('/api/status').then((st) => { state.storage = st.storage || 'drive'; }).catch(() => {});
   quickTimes();
   setType('short');
   updateCounts();

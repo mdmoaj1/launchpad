@@ -1,6 +1,7 @@
 import { handleLogin, handleLogout, isAuthed } from './auth.js';
 import { deleteAccount, listAccounts } from './db.js';
-import { mediaAbort, mediaComplete, mediaCreate, mediaPart, serveMedia } from './media.js';
+import { driveComplete, driveStart, mediaAbort, mediaComplete, mediaCreate, mediaPart, serveMedia } from './media.js';
+import { storageMode } from './storage.js';
 import { googleCallback, googleStart, metaCallback, metaStart } from './oauth.js';
 import { createPost, deletePost, listPosts, reschedulePost, retryPost } from './posts.js';
 import { runScheduler } from './scheduler.js';
@@ -18,6 +19,7 @@ function status(request, env) {
       meta: `${base}/auth/meta/callback`,
     },
     graphVersion: env.META_GRAPH_VERSION || 'v26.0',
+    storage: storageMode(env),
   });
 }
 
@@ -53,6 +55,8 @@ async function route(request, env) {
     return json({ ok: true });
   }
 
+  if (p === '/api/media/drive-start' && m === 'POST') return driveStart(request, env);
+  if (p === '/api/media/drive-complete' && m === 'POST') return driveComplete(request, env);
   if (p === '/api/media/create' && m === 'POST') return mediaCreate(request, env);
   if (p === '/api/media/part' && m === 'PUT') return mediaPart(request, env);
   if (p === '/api/media/complete' && m === 'POST') return mediaComplete(request, env);
