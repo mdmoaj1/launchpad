@@ -2,7 +2,7 @@ import { handleLogin, handleLogout, isAuthed } from './auth.js';
 import { deleteAccount, listAccounts } from './db.js';
 import { driveComplete, driveStart, mediaAbort, mediaComplete, mediaCreate, mediaPart, serveMedia } from './media.js';
 import { storageMode } from './storage.js';
-import { googleCallback, googleStart, metaCallback, metaStart } from './oauth.js';
+import { googleCallback, googleStart, metaCallback, metaConnectToken, metaStart } from './oauth.js';
 import { createPost, deletePost, listPosts, reschedulePost, retryPost } from './posts.js';
 import { runScheduler } from './scheduler.js';
 import { err, json, redirect, requestOrigin } from './util.js';
@@ -48,6 +48,7 @@ async function route(request, env) {
   if (p === '/api/me') return json({ ok: true });
   if (p === '/api/status') return status(request, env);
 
+  if (p === '/api/accounts/meta-token' && m === 'POST') return metaConnectToken(request, env);
   if (p === '/api/accounts' && m === 'GET') return json({ accounts: await listAccounts(env) });
   let match = p.match(/^\/api\/accounts\/([^/]+)$/);
   if (match && m === 'DELETE') {

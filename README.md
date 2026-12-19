@@ -60,6 +60,15 @@ Open the URL, log in, then go to **Accounts → Setup info**. It shows the exact
    ```
 5. In the dashboard: **Accounts → Connect Facebook + Instagram**. Select your Page(s) **and** your IG account on Facebook's screen. Your Pages and linked IG accounts appear automatically. Page tokens made this way don't expire.
 
+### Easier option: connect with an access token (no login setup, no app review)
+1. https://developers.facebook.com/apps → **Create app**. When asked for a use case, add **"Manage everything on your Page"** and **"Manage messaging & content on Instagram"**. Leave it in **Development** mode; as the app's admin you don't need App Review for your own Page and IG.
+2. Open **Tools → Graph API Explorer**. Pick your app, choose **User Token**, and add these permissions: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `business_management`, `instagram_basic`, `instagram_content_publish`.
+3. Tap **Generate Access Token**, log in, and **select your Page and Instagram account**.
+4. Make it long-lived: open **Tools → Access Token Debugger**, paste the token, tap **Extend Access Token**, and copy the new one. You can skip this if you've saved `META_APP_ID` and `META_APP_SECRET` as secrets, because LaunchPad then extends it automatically.
+5. In LaunchPad: **Accounts → Facebook + Instagram with an access token** → paste → **Connect with token**.
+
+Page tokens made from a long-lived token don't expire. They stop working if you change your Facebook password or remove the app; if that happens, just repeat steps 2–5.
+
 ## 3. Connect YouTube (Google)
 
 1. Go to https://console.cloud.google.com → create a project → **APIs & Services → Library** → enable **YouTube Data API v3** *and* **Google Drive API** (Drive holds your uploads). No billing account is needed.

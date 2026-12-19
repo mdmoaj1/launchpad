@@ -584,6 +584,20 @@ $('#accountList').addEventListener('click', async (e) => {
   catch (err) { toast(err.message, 'bad'); }
 });
 
+$('#metaTokenBtn').addEventListener('click', async () => {
+  const btn = $('#metaTokenBtn');
+  const token = $('#metaToken').value.trim();
+  if (!token) return toast('Paste your token first', 'bad');
+  btn.disabled = true; btn.textContent = 'Connecting…';
+  try {
+    const r = await api('/api/accounts/meta-token', { method: 'POST', body: { token } });
+    $('#metaToken').value = '';
+    toast(`Connected ${r.fb} Facebook Page(s), ${r.ig} Instagram account(s) ✓`, 'good');
+    loadAccounts();
+  } catch (e) { toast(e.message, 'bad'); }
+  finally { btn.disabled = false; btn.textContent = 'Connect with token'; }
+});
+
 async function loadSetup() {
   try {
     const s = await api('/api/status');

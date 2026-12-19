@@ -1,5 +1,5 @@
 import { getAccount, now, upsertAccount } from './db.js';
-import { cookie, formPost, getCookie, parseApi, randomId, redirect, requestOrigin } from './util.js';
+import { cookie, err, formPost, getCookie, json, parseApi, randomId, readJson, redirect, requestOrigin } from './util.js';
 
 const STATE_COOKIE = 'oauth_state';
 const clearState = ['set-cookie', cookie(STATE_COOKIE, '', { maxAge: 0 })];
@@ -155,9 +155,15 @@ export async function metaCallback(request, env) {
   })).then(parseApi);
 
   if (!pages.data?.length) throw new Error('No Facebook Pages found. Pick your Page(s) on the Facebook permission screen.');
+  const { fb, ig } = await savePages(env, pages.data);
+  return done('connected=' + encodeURIComponent(`${fb} Facebook Page(s), ${ig} Instagram account(s)`));
+}
 
+const PAGE_FIELDS = 'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}';
+
+async function savePages(env, pages) {
   let fb = 0, ig = 0;
-  for (const p of pages.data) {
+  for (const p of pages) {
     await upsertAccount(env, {
       id: `fb:${p.id}`, platform: 'facebook', external_id: p.id, name: p.name,
       avatar: p.picture?.data?.url, access_token: p.access_token, meta: {},
@@ -172,5 +178,46 @@ export async function metaCallback(request, env) {
       ig++;
     }
   }
-  return done('connected=' + encodeURIComponent(`${fb} Facebook Page(s), ${ig} Instagram account(s)`));
+  return { fb, ig };
+}
+
+/**
+ * Connect Facebook Pages (+ linked Instagram) by pasting an access token from Graph API Explorer.
+ * Accepts a User token (all your Pages are added) or a single Page token.
+ */
+export async function metaConnectToken(request, env) {
+  let token = String((await readJson(request)).token || '').trim();
+  if (!token) return err('Paste an access token');
+  const g = graphBase(env);
+  const q = (path, fields) => fetch(`${g}/${path}?` + new URLSearchParams({ ...(fields ? { fields } : {}), access_token: token })).then(parseApi);
+
+  // Turn a short-lived user token into a 60-day one when the app keys are saved
+  let extended = false;
+  if (env.META_APP_ID && env.META_APP_SECRET) {
+    try {
+      const long = await fetch(`${g}/oauth/access_token?` + new URLSearchParams({
+        grant_type: 'fb_exchange_token', client_id: env.META_APP_ID, client_secret: env.META_APP_SECRET, fb_exchange_token: token,
+      })).then(parseApi);
+      token = long.access_token;
+      extended = true;
+    } catch {}
+  }
+
+  let me;
+  try { me = await q('me', 'id,name'); }
+  catch (e) { return err('Meta rejected that token: ' + e.message.replace(/^\d+ /, '')); }
+
+  let pages = [];
+  try { pages = (await q('me/accounts', PAGE_FIELDS)).data || []; } catch {}
+  if (!pages.length) {
+    // Maybe it is a Page token
+    try {
+      const page = await q(me.id, PAGE_FIELDS.replace('access_token,', ''));
+      pages = [{ ...page, access_token: token }];
+    } catch {
+      return err('No Facebook Pages found for this token. In Graph API Explorer, add the pages_show_list permission and select your Page when you generate it.');
+    }
+  }
+  const { fb, ig } = await savePages(env, pages);
+  return json({ ok: true, fb, ig, extended });
 }

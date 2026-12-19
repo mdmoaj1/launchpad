@@ -153,6 +153,12 @@
           </div>
           <p class="muted small">Instagram must be a Business or Creator account linked to your Facebook Page. It shows up automatically when you connect Facebook.</p>
         </div>
+        <details class="card" id="tokenBox">
+          <summary>Facebook + Instagram with an access token</summary>
+          <p class="muted small">Paste a User or Page token from Meta's <b>Graph API Explorer</b>. Your Pages and linked Instagram accounts are added automatically. Steps are in the README.</p>
+          <textarea id="metaToken" rows="3" placeholder="EAAG…" autocomplete="off" spellcheck="false"></textarea>
+          <button class="btn primary block" id="metaTokenBtn" style="margin-top:10px">Connect with token</button>
+        </details>
         <div class="card">
           <h3>Connected</h3>
           <div id="accountList"></div>
