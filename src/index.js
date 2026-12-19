@@ -1,12 +1,12 @@
 import { aiWrite } from './ai.js';
 import { handleLogin, handleLogout, isAuthed } from './auth.js';
-import { deleteAccount, listAccounts } from './db.js';
+import { deleteAccount, listAccounts, setAccountHidden } from './db.js';
 import { driveComplete, driveStart, mediaAbort, mediaComplete, mediaCreate, mediaPart, serveMedia } from './media.js';
 import { storageMode } from './storage.js';
 import { googleCallback, googleStart, metaCallback, metaConnectToken, metaStart } from './oauth.js';
 import { createPost, deletePost, listPosts, reschedulePost, retryPost } from './posts.js';
 import { runScheduler } from './scheduler.js';
-import { err, json, redirect, requestOrigin } from './util.js';
+import { err, json, readJson, redirect, requestOrigin } from './util.js';
 
 function status(request, env) {
   const base = requestOrigin(env, request);
@@ -56,6 +56,11 @@ async function route(request, env) {
   let match = p.match(/^\/api\/accounts\/([^/]+)$/);
   if (match && m === 'DELETE') {
     await deleteAccount(env, decodeURIComponent(match[1]));
+    return json({ ok: true });
+  }
+  if (match && m === 'PATCH') {
+    const body = await readJson(request);
+    if (!(await setAccountHidden(env, decodeURIComponent(match[1]), body.hidden))) return err('Account not found', 404);
     return json({ ok: true });
   }
 

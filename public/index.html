@@ -33,6 +33,7 @@
         <button data-tab="compose" class="active">Compose</button>
         <button data-tab="queue">Queue <span class="count-badge hidden" data-badge></span></button>
         <button data-tab="accounts">Accounts</button>
+        <button data-tab="settings">Settings</button>
       </nav>
       <button id="logoutBtn" class="btn ghost sm">Log out</button>
     </header>
@@ -41,6 +42,15 @@
       <!-- ================= Compose ================= -->
       <section id="tab-compose" class="tab compose">
         <div class="editor">
+          <div class="block postto-block">
+            <div class="block-head">
+              <h2>Post to</h2>
+              <button class="btn ghost sm" data-goto="settings">Choose accounts</button>
+            </div>
+            <div id="destList" class="postto" role="group" aria-label="Accounts to post to"></div>
+            <p id="destEmpty" class="muted small hidden"></p>
+          </div>
+
           <div class="block">
             <h2>Format</h2>
             <div class="formats" id="typeSeg" role="radiogroup" aria-label="Format">
@@ -121,12 +131,6 @@
               <span>Link <em class="count">Facebook only</em></span>
               <input id="link" type="url" placeholder="https://" />
             </label>
-          </div>
-
-          <div class="block">
-            <h2>Publish to</h2>
-            <div id="destList" class="dest-list"></div>
-            <p id="destEmpty" class="muted hidden">No accounts connected yet. <a href="#accounts" data-goto="accounts">Connect your accounts</a></p>
           </div>
 
           <details class="block foldable late" id="ytOptions">
@@ -235,6 +239,16 @@
           </div>
         </div>
       </section>
+
+      <!-- ================= Settings ================= -->
+      <section id="tab-settings" class="tab hidden">
+        <div class="page-head"><h1>Settings</h1></div>
+        <div class="panel settings-panel">
+          <h2>Accounts in Compose</h2>
+          <p class="small muted">Choose which channels and Pages appear in the Post to bar. Hidden accounts stay connected, and anything already scheduled to them still goes out.</p>
+          <div id="visList"></div>
+        </div>
+      </section>
     </main>
 
     <nav class="bottom-nav" id="bottomNav" aria-label="Main">
@@ -246,6 +260,9 @@
       </button>
       <button data-tab="accounts">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20c1.2-3.6 3.9-5.5 7-5.5s5.8 1.9 7 5.5" /></svg>Accounts
+      </button>
+      <button data-tab="settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>Settings
       </button>
     </nav>
   </div>

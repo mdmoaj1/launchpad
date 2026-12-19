@@ -125,6 +125,7 @@ function setTab(name) {
   if (location.hash !== `#${name}`) history.replaceState(null, '', `${location.pathname}${location.search}#${name}`);
   if (name === 'queue') loadPosts();
   if (name === 'accounts') { loadAccounts(); loadSetup(); }
+  if (name === 'settings') loadAccounts();
   window.scrollTo({ top: 0 });
 }
 document.addEventListener('click', (e) => {
@@ -355,15 +356,19 @@ function avatar(acc) {
   return `<span class="avatar" style="${img ? `background-image:url('${esc(img)}')` : ''}"><span class="pbadge ${acc.platform}">${PLATFORM[acc.platform].short}</span></span>`;
 }
 
+const visibleAccounts = () => state.accounts.filter((a) => !a.meta?.hidden);
+
 function renderDestinations() {
-  $('#destEmpty').classList.toggle('hidden', state.accounts.length > 0);
-  $('#destList').innerHTML = state.accounts.map((a) => {
+  const vis = visibleAccounts();
+  const empty = $('#destEmpty');
+  if (!state.accounts.length) { empty.innerHTML = 'No accounts connected yet. <a href="#accounts" data-goto="accounts">Connect your accounts</a>'; }
+  else if (!vis.length) { empty.innerHTML = 'Every account is hidden. <a href="#settings" data-goto="settings">Choose accounts in Settings</a>'; }
+  empty.classList.toggle('hidden', vis.length > 0);
+  $('#destList').innerHTML = vis.map((a) => {
     const [ok, note] = compatible(a);
     const on = ok && state.selected.has(a.id);
-    return `<div class="dest ${on ? 'on' : ''} ${ok ? '' : 'disabled'}" data-id="${esc(a.id)}" role="switch" aria-checked="${on}" tabindex="${ok ? 0 : -1}">
-      ${avatar(a)}
-      <span class="who"><b>${esc(a.name)}</b><span>${esc(ok ? `As ${note}` : note)}</span></span>
-      <span class="toggle"></span></div>`;
+    return `<button type="button" class="acc-chip ${on ? 'on' : ''} ${ok ? '' : 'disabled'}" data-id="${esc(a.id)}" aria-pressed="${on}" ${ok ? '' : 'aria-disabled="true"'} title="${esc(ok ? `${a.name}: posts as ${note}` : `${a.name}: ${note}`)}">
+      ${avatar(a)}<span class="who"><b>${esc(a.name)}</b><span>${esc(ok ? shortLabel(note) : note)}</span></span><span class="tick"></span></button>`;
   }).join('');
   const ytOn = selectedTargets().some((t) => t.platform === 'youtube');
   $('#ytOptions').classList.toggle('hidden', !ytOn);
@@ -376,11 +381,10 @@ function toggleDest(id) {
   store.set('lp.selected', JSON.stringify([...state.selected]));
   renderDestinations();
 }
-$('#destList').addEventListener('click', (e) => { const d = e.target.closest('.dest'); if (d && !d.classList.contains('disabled')) toggleDest(d.dataset.id); });
-$('#destList').addEventListener('keydown', (e) => { const d = e.target.closest('.dest'); if (d && (e.key === ' ' || e.key === 'Enter') && !d.classList.contains('disabled')) { e.preventDefault(); toggleDest(d.dataset.id); } });
+$('#destList').addEventListener('click', (e) => { const d = e.target.closest('.acc-chip'); if (d && !d.classList.contains('disabled')) toggleDest(d.dataset.id); });
 
 function selectedTargets() {
-  return state.accounts
+  return visibleAccounts()
     .filter((a) => state.selected.has(a.id) && compatible(a)[0])
     .map((a) => ({ acc: a, platform: a.platform, format: formatFor(a), key: `${a.id}`, label: FORMAT_LABEL[`${a.platform}:${formatFor(a)}`] }));
 }
@@ -775,16 +779,44 @@ async function loadAccounts() {
     const { accounts } = await api('/api/accounts');
     state.accounts = accounts;
     for (const id of [...state.selected]) if (!accounts.some((a) => a.id === id)) state.selected.delete(id);
-    if (!state.selected.size) accounts.forEach((a) => state.selected.add(a.id));
+    if (!state.selected.size) accounts.filter((a) => !a.meta?.hidden).forEach((a) => state.selected.add(a.id));
     renderDestinations();
     renderAccounts();
+    renderVisibility();
   } catch (e) { if (e.message !== 'Please log in') toast(e.message, 'bad'); }
 }
+
+function renderVisibility() {
+  const el = $('#visList');
+  if (!state.accounts.length) { el.innerHTML = '<p class="muted">No accounts connected yet. <a href="#accounts" data-goto="accounts">Connect your accounts</a></p>'; return; }
+  el.innerHTML = ['youtube', 'facebook', 'instagram'].map((p) => {
+    const list = state.accounts.filter((a) => a.platform === p);
+    if (!list.length) return '';
+    const title = { youtube: 'YouTube channels', facebook: 'Facebook Pages', instagram: 'Instagram accounts' }[p];
+    return `<div class="vis-group"><h3>${title}</h3>${list.map((a) => {
+      const shown = !a.meta?.hidden;
+      return `<div class="vis-row ${shown ? 'on' : ''}" data-vis="${esc(a.id)}" role="switch" aria-checked="${shown}" tabindex="0">${avatar(a)}
+        <span class="who"><b>${esc(a.name)}</b><span>${shown ? 'Shown in Compose' : 'Hidden'}</span></span><span class="toggle"></span></div>`;
+    }).join('')}</div>`;
+  }).join('');
+}
+async function toggleVisibility(id) {
+  const a = state.accounts.find((x) => x.id === id);
+  if (!a) return;
+  const hidden = !a.meta?.hidden;
+  a.meta = { ...(a.meta || {}), hidden };
+  if (hidden) state.selected.delete(id);
+  renderVisibility(); renderDestinations(); renderAccounts();
+  try { await api(`/api/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: { hidden } }); }
+  catch (e) { a.meta.hidden = !hidden; renderVisibility(); renderDestinations(); renderAccounts(); toast(e.message, 'bad'); }
+}
+$('#visList').addEventListener('click', (e) => { const r = e.target.closest('[data-vis]'); if (r) toggleVisibility(r.dataset.vis); });
+$('#visList').addEventListener('keydown', (e) => { const r = e.target.closest('[data-vis]'); if (r && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); toggleVisibility(r.dataset.vis); } });
 function renderAccounts() {
   const el = $('#accountList');
   if (!state.accounts.length) { el.innerHTML = '<p class="muted">Nothing connected yet. Add your accounts to start publishing.</p>'; return; }
   el.innerHTML = state.accounts.map((a) => `<div class="acct">${avatar(a)}
-    <span class="who"><b>${esc(a.name)}</b><span>${PLATFORM[a.platform].name}${a.meta?.pageName ? `, via ${esc(a.meta.pageName)}` : ''}${a.meta?.handle ? `, ${esc(a.meta.handle)}` : ''}</span></span>
+    <span class="who"><b>${esc(a.name)}</b><span>${PLATFORM[a.platform].name}${a.meta?.pageName ? `, via ${esc(a.meta.pageName)}` : ''}${a.meta?.handle ? `, ${esc(a.meta.handle)}` : ''}${a.meta?.hidden ? ', hidden from Compose' : ''}</span></span>
     <button class="linkbtn danger" data-remove="${esc(a.id)}">Disconnect</button></div>`).join('');
 }
 $('#accountList').addEventListener('click', async (e) => {
@@ -840,8 +872,14 @@ async function boot() {
   await loadAccounts();
   loadPosts();
   const tab = (location.hash || '#compose').slice(1);
-  setTab(['compose', 'queue', 'accounts'].includes(tab) ? tab : 'compose');
+  setTab(['compose', 'queue', 'accounts', 'settings'].includes(tab) ? tab : 'compose');
 }
+
+const TABS = ['compose', 'queue', 'accounts', 'settings'];
+window.addEventListener('hashchange', () => {
+  const t = location.hash.slice(1);
+  if (TABS.includes(t) && $(`#tab-${t}`).classList.contains('hidden') && !$('#app').classList.contains('hidden')) setTab(t);
+});
 
 setInterval(() => {
   if (document.visibilityState === 'visible' && !$('#app').classList.contains('hidden')) {

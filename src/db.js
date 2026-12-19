@@ -15,12 +15,12 @@ export async function upsertAccount(env, a) {
        access_token = excluded.access_token,
        refresh_token = COALESCE(excluded.refresh_token, accounts.refresh_token),
        token_expires_at = excluded.token_expires_at,
-       meta = excluded.meta,
+       meta = CASE WHEN json_valid(accounts.meta) AND json_extract(accounts.meta, '$.hidden') = 1 THEN json_set(excluded.meta, '$.hidden', json('true')) ELSE excluded.meta END,
        updated_at = excluded.updated_at`
   ).bind(
     a.id, a.platform, a.external_id, a.name ?? null, a.avatar ?? null,
     a.access_token ?? null, a.refresh_token ?? null, a.token_expires_at ?? null,
-    a.meta ? JSON.stringify(a.meta) : null, t, t
+    JSON.stringify(a.meta || {}), t, t
   ).run();
 }
 
@@ -33,4 +33,15 @@ export async function listAccounts(env) {
 
 export async function deleteAccount(env, id) {
   await env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(id).run();
+}
+
+/** Show or hide an account in Compose (stored in the account's meta). */
+export async function setAccountHidden(env, id, hidden) {
+  const row = await env.DB.prepare('SELECT meta FROM accounts WHERE id = ?').bind(id).first();
+  if (!row) return false;
+  let meta = {};
+  try { meta = row.meta ? JSON.parse(row.meta) : {}; } catch {}
+  meta.hidden = !!hidden;
+  await env.DB.prepare('UPDATE accounts SET meta = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(meta), now(), id).run();
+  return true;
 }
