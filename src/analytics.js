@@ -22,15 +22,19 @@ export async function ensureAnalyticsTables(env) {
   tablesReady = true;
 }
 
-async function cached(env, key, ttlMs, fresh, fn) {
+export const REFRESH_MS = 6 * 3600_000; // stored analytics are refreshed every 6 hours
+const RETRY_MS = 15 * 60_000;            // after a failed fetch, try again in 15 minutes
+
+/** Stored report (any age) unless `fresh`; `expires` marks when the background job should refresh it. */
+async function cached(env, key, fresh, fn) {
   if (!fresh) {
-    const row = await env.DB.prepare('SELECT value, expires FROM cache WHERE key = ?').bind(key).first();
-    if (row && row.expires > now()) return JSON.parse(row.value);
+    const row = await env.DB.prepare('SELECT value FROM cache WHERE key = ?').bind(key).first();
+    if (row) return JSON.parse(row.value);
   }
   const value = await fn();
-  const ttl = value?.errors?.length ? Math.min(ttlMs, 120_000) : ttlMs; // retry soon after a failure
+  const next = now() + (value?.errors?.length ? RETRY_MS : REFRESH_MS);
   await env.DB.prepare('INSERT INTO cache (key, value, expires) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires = excluded.expires')
-    .bind(key, JSON.stringify(value), now() + ttl).run();
+    .bind(key, JSON.stringify(value), next).run();
   return value;
 }
 
@@ -322,7 +326,7 @@ const REPORTERS = { youtube: youtubeReport, facebook: facebookReport, instagram:
 /** One account's report for the last `days` days (cached 1 hour). */
 export async function accountReport(env, acc, days, fresh = false) {
   const r = range(days);
-  return cached(env, `rep:${acc.id}:${days}`, 3600_000, fresh, async () => {
+  return cached(env, `rep:${acc.id}:${days}`, fresh, async () => {
     try { return { ...(await REPORTERS[acc.platform](env, acc, r)), generatedAt: now() }; }
     catch (e) { const o = emptyReport(acc); o.errors.push(friendlyError(acc.platform, e)); o.generatedAt = now(); return o; }
   });
@@ -332,13 +336,27 @@ export async function accountReport(env, acc, days, fresh = false) {
 export async function overview(env, { days = 28, platform = 'all', fresh = false } = {}) {
   await ensureAnalyticsTables(env);
   days = [7, 28, 90].includes(+days) ? +days : 28;
-  const accounts = (await listAccounts(env)).filter((a) => !a.meta?.hidden);
+  const accounts = (await listAccounts(env)).filter((a) => a.meta?.analytics !== false);
   const full = await Promise.all(accounts.map(async (a) => {
     const row = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(a.id).first();
     return { ...row, meta: a.meta };
   }));
+  // Stored reports load instantly. "Refresh now" updates up to 2 accounts live (free-plan request limits)
+  // and queues the rest for the background job, which picks them up within a few minutes.
+  const LIVE_LIMIT = 2;
+  let liveLeft = fresh ? LIVE_LIMIT : 0, queued = 0;
+  if (fresh && full.length) {
+    const keys = full.map((a) => `rep:${a.id}:${days}`);
+    await env.DB.prepare(`UPDATE cache SET expires = 0 WHERE key IN (${keys.map(() => '?').join(',')})`).bind(...keys).run();
+  }
   const reports = [];
-  for (const acc of full) reports.push(await accountReport(env, acc, days, fresh)); // sequential: friendlier to rate limits
+  for (const acc of full) {
+    if (liveLeft > 0) { liveLeft--; reports.push(await accountReport(env, acc, days, true)); }
+    else {
+      reports.push(await accountReport(env, acc, days, false)); // stored, or a first live fetch if nothing is stored yet
+      if (fresh) queued++;
+    }
+  }
   const scoped = platform === 'all' ? reports : reports.filter((x) => x.account.platform === platform);
 
   const r = range(days);
@@ -395,6 +413,8 @@ export async function overview(env, { days = 28, platform = 'all', fresh = false
 
   const result = {
     generatedAt: Math.min(...reports.map((x) => x.generatedAt || now()), now()),
+    refreshEveryHours: REFRESH_MS / 3600_000,
+    queued,
     days, platform, dates,
     accounts: scoped.map((x) => ({ ...x.account, followers: x.followers, followersPrev: x.followersPrev, totals: x.totals, prevTotals: x.prevTotals, errors: x.errors })),
     kpis, road, series, top, audience, history,
@@ -521,4 +541,19 @@ export async function dailySnapshots(env) {
       }
     } catch (e) { console.error('snapshot', acc.id, e.message); }
   }
+}
+
+/** Cron: refresh the stalest stored report (older than 6 hours), or create a missing one. */
+export async function refreshStaleReports(env, max = 2) {
+  await ensureAnalyticsTables(env);
+  const { results: accs } = await env.DB.prepare('SELECT * FROM accounts').all();
+  const included = accs.filter((a) => { try { return JSON.parse(a.meta || '{}').analytics !== false; } catch { return true; } });
+  if (!included.length) return;
+  const keys = included.flatMap((a) => [28, 7, 90].map((d) => ({ acc: a, days: d, key: `rep:${a.id}:${d}` })));
+  const q = keys.map(() => '?').join(',');
+  const { results: rows } = await env.DB.prepare(`SELECT key, expires FROM cache WHERE key IN (${q})`).bind(...keys.map((k) => k.key)).all();
+  const exp = Object.fromEntries(rows.map((r) => [r.key, r.expires]));
+  const due = keys.filter((k) => !(k.key in exp) || exp[k.key] <= now())
+    .sort((a, b) => (exp[a.key] ?? 0) - (exp[b.key] ?? 0) || (a.days === 28 ? -1 : 1));
+  for (const k of due.slice(0, max)) await accountReport(env, k.acc, k.days, true);
 }

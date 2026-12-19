@@ -636,3 +636,16 @@ a.qt:hover { border-color: var(--ink); }
   .bottom-nav { grid-template-columns: repeat(5, 1fr) !important; }
   .bottom-nav button { font-size: 10.5px; }
 }
+
+/* Settings: Publish / Analytics switches */
+.sws { display: flex; gap: 14px; flex: none; }
+.sw { display: inline-flex; align-items: center; gap: 7px; border: 0; background: none; padding: 4px 0; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+.sw.on { color: var(--ink); }
+.sw.on .toggle { background: var(--ink); }
+.sw.on .toggle::after { transform: translateX(16px); }
+@media (max-width: 640px) {
+  .vis-row { flex-wrap: wrap; }
+  .vis-row .who { flex: 1 1 calc(100% - 50px); }
+  .sws { width: 100%; padding-left: 46px; gap: 18px; }
+}
+.ob-actions { display: flex; gap: 8px; flex-wrap: wrap; }

@@ -806,34 +806,39 @@ async function loadAccounts() {
 function renderVisibility() {
   const el = $('#visList');
   if (!state.accounts.length) { el.innerHTML = '<p class="muted">No accounts connected yet. <a href="#accounts" data-goto="accounts">Connect your accounts</a></p>'; return; }
+  const sw = (a, kind, on, label) => `<button type="button" class="sw ${on ? 'on' : ''}" data-sw="${kind}" data-id="${esc(a.id)}" role="switch" aria-checked="${on}" aria-label="${label} for ${esc(a.name)}"><span class="toggle"></span><span class="sw-l">${label}</span></button>`;
   el.innerHTML = ['youtube', 'facebook', 'instagram'].map((p) => {
     const list = state.accounts.filter((a) => a.platform === p);
     if (!list.length) return '';
     const title = { youtube: 'YouTube channels', facebook: 'Facebook Pages', instagram: 'Instagram accounts' }[p];
     return `<div class="vis-group"><h3>${title}</h3>${list.map((a) => {
-      const shown = !a.meta?.hidden;
-      return `<div class="vis-row ${shown ? 'on' : ''}" data-vis="${esc(a.id)}" role="switch" aria-checked="${shown}" tabindex="0">${avatar(a)}
-        <span class="who"><b>${esc(a.name)}</b><span>${shown ? 'Shown in Compose' : 'Hidden'}</span></span><span class="toggle"></span></div>`;
+      const pub = !a.meta?.hidden, ana = a.meta?.analytics !== false;
+      const note = pub && ana ? 'In Publish and Insights' : pub ? 'In Publish only' : ana ? 'In Insights only' : 'Hidden everywhere';
+      return `<div class="vis-row">${avatar(a)}
+        <span class="who"><b>${esc(a.name)}</b><span>${note}</span></span>
+        <span class="sws">${sw(a, 'publish', pub, 'Publish')}${sw(a, 'analytics', ana, 'Analytics')}</span></div>`;
     }).join('')}</div>`;
   }).join('');
 }
-async function toggleVisibility(id) {
+async function toggleSwitch(id, kind) {
   const a = state.accounts.find((x) => x.id === id);
   if (!a) return;
-  const hidden = !a.meta?.hidden;
-  a.meta = { ...(a.meta || {}), hidden };
-  if (hidden) state.selected.delete(id);
+  const before = { ...(a.meta || {}) };
+  const patch = kind === 'publish' ? { hidden: !a.meta?.hidden } : { analytics: a.meta?.analytics === false };
+  a.meta = { ...(a.meta || {}), ...patch };
+  if (patch.hidden) state.selected.delete(id);
   renderVisibility(); renderDestinations(); renderAccounts();
-  try { await api(`/api/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: { hidden } }); }
-  catch (e) { a.meta.hidden = !hidden; renderVisibility(); renderDestinations(); renderAccounts(); toast(e.message, 'bad'); }
+  try {
+    await api(`/api/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch });
+    if (kind === 'analytics') toast(patch.analytics ? `${a.name} is back in Insights` : `${a.name} is left out of Insights`);
+  } catch (e) { a.meta = before; renderVisibility(); renderDestinations(); renderAccounts(); toast(e.message, 'bad'); }
 }
-$('#visList').addEventListener('click', (e) => { const r = e.target.closest('[data-vis]'); if (r) toggleVisibility(r.dataset.vis); });
-$('#visList').addEventListener('keydown', (e) => { const r = e.target.closest('[data-vis]'); if (r && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); toggleVisibility(r.dataset.vis); } });
+$('#visList').addEventListener('click', (e) => { const b = e.target.closest('[data-sw]'); if (b) toggleSwitch(b.dataset.id, b.dataset.sw); });
 function renderAccounts() {
   const el = $('#accountList');
   if (!state.accounts.length) { el.innerHTML = '<p class="muted">Nothing connected yet. Add your accounts to start publishing.</p>'; return; }
   el.innerHTML = state.accounts.map((a) => `<div class="acct">${avatar(a)}
-    <span class="who"><b>${esc(a.name)}</b><span>${PLATFORM[a.platform].name}${a.meta?.pageName ? `, via ${esc(a.meta.pageName)}` : ''}${a.meta?.handle ? `, ${esc(a.meta.handle)}` : ''}${a.meta?.hidden ? ', hidden from Compose' : ''}</span></span>
+    <span class="who"><b>${esc(a.name)}</b><span>${PLATFORM[a.platform].name}${a.meta?.pageName ? `, via ${esc(a.meta.pageName)}` : ''}${a.meta?.handle ? `, ${esc(a.meta.handle)}` : ''}${a.meta?.hidden ? ', hidden from Publish' : ''}${a.meta?.analytics === false ? ', not in Insights' : ''}</span></span>
     <button class="linkbtn danger" data-remove="${esc(a.id)}">Disconnect</button></div>`).join('');
 }
 $('#accountList').addEventListener('click', async (e) => {

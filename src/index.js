@@ -1,8 +1,8 @@
 import { aiWrite } from './ai.js';
-import { dailySnapshots, overview } from './analytics.js';
+import { dailySnapshots, overview, refreshStaleReports } from './analytics.js';
 import { handleMcp, insightsAdvice, mcpCreateKey, mcpRevokeKey, mcpStatus } from './mcp.js';
 import { handleLogin, handleLogout, isAuthed } from './auth.js';
-import { deleteAccount, listAccounts, setAccountHidden } from './db.js';
+import { deleteAccount, listAccounts, setAccountSwitches } from './db.js';
 import { driveComplete, driveStart, mediaAbort, mediaComplete, mediaCreate, mediaPart, serveMedia } from './media.js';
 import { storageMode } from './storage.js';
 import { googleCallback, googleStart, metaCallback, metaConnectToken, metaStart } from './oauth.js';
@@ -76,7 +76,10 @@ async function route(request, env) {
   }
   if (match && m === 'PATCH') {
     const body = await readJson(request);
-    if (!(await setAccountHidden(env, decodeURIComponent(match[1]), body.hidden))) return err('Account not found', 404);
+    const patch = {};
+    if ('hidden' in body) patch.hidden = body.hidden;
+    if ('analytics' in body) patch.analytics = body.analytics;
+    if (!(await setAccountSwitches(env, decodeURIComponent(match[1]), patch))) return err('Account not found', 404);
     return json({ ok: true });
   }
 
@@ -116,5 +119,7 @@ export default {
     ctx.waitUntil(runScheduler(env).catch((e) => console.error('scheduler:', e)));
     // Once a day (first run after 00:05 UTC) record follower counts for growth history
     if (new Date(_event.scheduledTime).getUTCMinutes() % 15 === 5) ctx.waitUntil(dailySnapshots(env).catch((e) => console.error('snapshots:', e)));
+    // Refresh stored analytics in the background: one stale report (older than 6 hours) every 2 minutes
+    if (new Date(_event.scheduledTime).getUTCMinutes() % 2 === 1) ctx.waitUntil(refreshStaleReports(env).catch((e) => console.error('analytics refresh:', e)));
   },
 };

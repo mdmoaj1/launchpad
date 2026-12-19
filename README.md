@@ -94,7 +94,7 @@ To turn on real data:
 2. **Facebook and Instagram:** in your Meta app's use cases, add the **read_insights** and **instagram_manage_insights** permissions. Then reconnect (or generate a new token in Graph API Explorer with those two added).
 3. LaunchPad records follower counts once a day, so the "Followers gained" chart grows from the day you set it up. Instagram only shares some insights once an account has 100 followers.
 
-Numbers come straight from the platforms. Since November 2025 Meta reports *views* instead of *impressions*, so LaunchPad uses `page_media_view` on Facebook and `views` and `reach` on Instagram. Results are cached for an hour; **Refresh** fetches new numbers.
+Numbers come straight from the platforms. Since November 2025 Meta reports *views* instead of *impressions*, so LaunchPad uses `page_media_view` on Facebook and `views` and `reach` on Instagram. Numbers are stored and refreshed automatically every 6 hours by a background job, so opening Insights never waits on the platforms. **Refresh now** fetches new numbers right away (two accounts immediately, the rest within a few minutes). In **Settings → Accounts**, the **Analytics** switch chooses which channels and Pages are included in Insights, the Road to 1M total and AI tools.
 
 ## Connect Claude and other AI tools (MCP)
 LaunchPad has a read-only MCP server at `/mcp`, so Claude, ChatGPT, Cursor and other MCP apps can read your analytics and post status.

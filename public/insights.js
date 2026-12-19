@@ -131,7 +131,7 @@ export function mountInsights({ api, toast, setTab }) {
         <div class="seg" id="insRange" role="group" aria-label="Period">
           <button data-d="7">7 days</button><button data-d="28" class="active">28 days</button><button data-d="90">90 days</button>
         </div>
-        <button class="btn ghost sm" id="insRefresh">Refresh</button>
+        <button class="btn ghost sm" id="insRefresh" title="Fetch the latest numbers from the platforms now">Refresh now</button>
       </div>
     </div>
     <div id="insBody" aria-live="polite"><div class="skeleton road-sk"></div><div class="skeleton kpi-sk"></div><div class="skeleton chart-sk"></div></div>`;
@@ -170,10 +170,12 @@ export function mountInsights({ api, toast, setTab }) {
     const o = st.data;
     const body = $('#insBody', root);
     const mins = Math.round((Date.now() - o.generatedAt) / 60000);
-    $('#insUpdated', root).textContent = `${o.dates[0] ? `${new Date(o.dates[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} to ${new Date(o.dates.at(-1)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}. Updated ${mins < 1 ? 'just now' : `${mins} min ago`}. YouTube data can lag 1 to 2 days.`;
+    const ago = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
+    const span = o.dates[0] ? `${new Date(o.dates[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} to ${new Date(o.dates.at(-1)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. ` : '';
+    $('#insUpdated', root).textContent = `${span}Updated ${ago}. Refreshes automatically every ${o.refreshEveryHours || 6} hours.${o.queued ? ` ${o.queued} more account${o.queued > 1 ? 's' : ''} updating in the background, ready in a few minutes.` : ''}`;
 
     if (!o.accounts.length) {
-      body.innerHTML = `<div class="panel onboarding"><h2>Connect your accounts to see insights</h2><p class="muted">LaunchPad reads views, followers, watch time and engagement from YouTube, Facebook and Instagram, and tracks your progress to 1M.</p><button class="btn primary" data-goto="accounts">Connect accounts</button></div>`;
+      body.innerHTML = `<div class="panel onboarding"><h2>No accounts in Insights</h2><p class="muted">Connect your YouTube, Facebook and Instagram accounts, or turn on Analytics for them in Settings.</p><div class="ob-actions"><button class="btn primary" data-goto="accounts">Connect accounts</button><button class="btn" data-goto="settings">Open Settings</button></div></div>`;
       return;
     }
     const hasYT = o.accounts.some((a) => a.platform === 'youtube');
