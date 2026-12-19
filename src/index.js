@@ -1,0 +1,89 @@
+import { handleLogin, handleLogout, isAuthed } from './auth.js';
+import { deleteAccount, listAccounts } from './db.js';
+import { mediaAbort, mediaComplete, mediaCreate, mediaPart, serveMedia } from './media.js';
+import { googleCallback, googleStart, metaCallback, metaStart } from './oauth.js';
+import { createPost, deletePost, listPosts, reschedulePost, retryPost } from './posts.js';
+import { runScheduler } from './scheduler.js';
+import { err, json, redirect, requestOrigin } from './util.js';
+
+function status(request, env) {
+  const base = requestOrigin(env, request);
+  return json({
+    publicUrl: env.PUBLIC_URL || null,
+    origin: base,
+    google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+    meta: !!(env.META_APP_ID && env.META_APP_SECRET),
+    redirects: {
+      google: `${base}/auth/google/callback`,
+      meta: `${base}/auth/meta/callback`,
+    },
+    graphVersion: env.META_GRAPH_VERSION || 'v26.0',
+  });
+}
+
+async function route(request, env) {
+  const url = new URL(request.url);
+  const p = url.pathname;
+  const m = request.method;
+
+  // Public routes
+  if (p.startsWith('/m/') && (m === 'GET' || m === 'HEAD')) return serveMedia(request, env);
+  if (p === '/api/login' && m === 'POST') return handleLogin(request, env);
+  if (p === '/api/logout' && m === 'POST') return handleLogout();
+
+  if (!p.startsWith('/api/') && !p.startsWith('/auth/')) return env.ASSETS.fetch(request);
+
+  // Everything below needs a login
+  if (!(await isAuthed(request, env))) {
+    return p.startsWith('/auth/') ? redirect('/?error=' + encodeURIComponent('Log in first')) : err('Not logged in', 401);
+  }
+
+  if (p === '/auth/google/start') return googleStart(request, env);
+  if (p === '/auth/google/callback') return googleCallback(request, env);
+  if (p === '/auth/meta/start') return metaStart(request, env);
+  if (p === '/auth/meta/callback') return metaCallback(request, env);
+
+  if (p === '/api/me') return json({ ok: true });
+  if (p === '/api/status') return status(request, env);
+
+  if (p === '/api/accounts' && m === 'GET') return json({ accounts: await listAccounts(env) });
+  let match = p.match(/^\/api\/accounts\/([^/]+)$/);
+  if (match && m === 'DELETE') {
+    await deleteAccount(env, decodeURIComponent(match[1]));
+    return json({ ok: true });
+  }
+
+  if (p === '/api/media/create' && m === 'POST') return mediaCreate(request, env);
+  if (p === '/api/media/part' && m === 'PUT') return mediaPart(request, env);
+  if (p === '/api/media/complete' && m === 'POST') return mediaComplete(request, env);
+  if (p === '/api/media/abort' && m === 'POST') return mediaAbort(request, env);
+
+  if (p === '/api/posts' && m === 'GET') return listPosts(request, env);
+  if (p === '/api/posts' && m === 'POST') return createPost(request, env);
+  match = p.match(/^\/api\/posts\/([^/]+)(?:\/(retry|reschedule))?$/);
+  if (match) {
+    const [, id, action] = match;
+    if (!action && m === 'DELETE') return deletePost(env, id);
+    if (action === 'retry' && m === 'POST') return retryPost(env, id);
+    if (action === 'reschedule' && m === 'POST') return reschedulePost(request, env, id);
+  }
+
+  return err('Not found', 404);
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await route(request, env);
+    } catch (e) {
+      console.error(e);
+      const p = new URL(request.url).pathname;
+      if (p.startsWith('/auth/')) return redirect('/?error=' + encodeURIComponent(e.message || 'Sign-in failed') + '#accounts');
+      return err(e.message || 'Server error', 500);
+    }
+  },
+
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(runScheduler(env).catch((e) => console.error('scheduler:', e)));
+  },
+};

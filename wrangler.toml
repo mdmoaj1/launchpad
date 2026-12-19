@@ -1,0 +1,39 @@
+name = "launchpad"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+# Dashboard files (public/) are served by the Worker
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+# SQLite database (Cloudflare D1) — paste the id that `npx wrangler d1 create launchpad` prints
+[[d1_databases]]
+binding = "DB"
+database_name = "launchpad"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Video / image storage (Cloudflare R2, 10 GB free)
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "launchpad-media"
+
+# The scheduler checks for due posts every minute
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+# Your live URL, e.g. https://launchpad.yourname.workers.dev  (no trailing slash)
+PUBLIC_URL = ""
+META_GRAPH_VERSION = "v26.0"
+# Posts handled per minute (free plan allows 50 outgoing requests per run, so keep this small)
+MAX_JOBS_PER_RUN = "3"
+
+[observability]
+enabled = true
+
+# Secrets (set with `npx wrangler secret put NAME`, never put them in this file):
+#   ADMIN_PASSWORD, SESSION_SECRET,
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
+#   META_APP_ID, META_APP_SECRET, (optional) META_CONFIG_ID

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0d17" />
+  <title>LaunchPad · Post everywhere</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚀</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="stars" aria-hidden="true"></div>
+
+  <!-- Login -->
+  <section id="login" class="login hidden">
+    <form id="loginForm" class="card login-card">
+      <div class="logo">🚀</div>
+      <h1>LaunchPad</h1>
+      <p class="muted">Upload once. Post to YouTube, Facebook and Instagram.</p>
+      <input id="password" type="password" placeholder="Password" autocomplete="current-password" required />
+      <button class="btn primary block" type="submit">Log in</button>
+      <p id="loginError" class="error-text"></p>
+    </form>
+  </section>
+
+  <!-- App -->
+  <div id="app" class="hidden">
+    <header class="topbar">
+      <div class="brand"><span>🚀</span> LaunchPad</div>
+      <nav class="tabs" id="tabs">
+        <button data-tab="compose" class="active">Compose</button>
+        <button data-tab="queue">Queue <span id="queueBadge" class="badge hidden"></span></button>
+        <button data-tab="accounts">Accounts</button>
+      </nav>
+      <button id="logoutBtn" class="icon-btn" title="Log out">⏻</button>
+    </header>
+
+    <main>
+      <!-- Compose -->
+      <section id="tab-compose" class="tab">
+        <div class="card">
+          <div class="seg" id="typeSeg">
+            <button data-type="short" class="active">⚡ Short / Reel</button>
+            <button data-type="long">🎬 Long video</button>
+            <button data-type="post">🖼️ Post</button>
+          </div>
+
+          <label class="drop" id="drop">
+            <input type="file" id="fileInput" hidden />
+            <div class="drop-empty" id="dropEmpty">
+              <div class="drop-icon">⬆️</div>
+              <div><b>Tap to choose a file</b> or drop it here</div>
+              <div class="muted small" id="dropHint">Vertical 9:16 video, MP4</div>
+            </div>
+            <div class="drop-preview hidden" id="dropPreview"></div>
+          </label>
+          <div class="progress hidden" id="progress"><div id="progressBar"></div><span id="progressText"></span></div>
+
+          <div id="titleWrap" class="field">
+            <label for="title">YouTube title <span class="count" id="titleCount">0/100</span></label>
+            <input id="title" maxlength="100" placeholder="The signal NASA can't explain…" />
+          </div>
+
+          <div class="field">
+            <label for="caption">Caption / description <span class="count" id="captionCount">0/2200</span></label>
+            <textarea id="caption" rows="5" placeholder="Write your caption and #hashtags…"></textarea>
+            <div class="muted small" id="hashtagInfo"></div>
+          </div>
+
+          <div id="linkWrap" class="field hidden">
+            <label for="link">Link (Facebook only, optional)</label>
+            <input id="link" type="url" placeholder="https://…" />
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Post to</h3>
+          <div id="destList" class="dest-list"></div>
+          <p id="destEmpty" class="muted hidden">No accounts yet. <a href="#accounts" data-goto="accounts">Connect them →</a></p>
+        </div>
+
+        <details class="card" id="ytOptions">
+          <summary>YouTube settings</summary>
+          <div class="grid2">
+            <div class="field">
+              <label for="ytPrivacy">Visibility</label>
+              <select id="ytPrivacy">
+                <option value="public">Public</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="private">Private</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ytCategory">Category</label>
+              <select id="ytCategory">
+                <option value="28">Science &amp; Technology</option>
+                <option value="27">Education</option>
+                <option value="24">Entertainment</option>
+                <option value="22">People &amp; Blogs</option>
+                <option value="25">News &amp; Politics</option>
+                <option value="19">Travel &amp; Events</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="ytTags">Tags (comma separated)</label>
+            <input id="ytTags" placeholder="space, aliens, mystery" />
+          </div>
+          <label class="check"><input type="checkbox" id="ytSynthetic" /> Contains realistic AI-generated or altered content</label>
+          <label class="check"><input type="checkbox" id="ytKids" /> Made for kids</label>
+        </details>
+
+        <div class="card">
+          <h3>When</h3>
+          <div class="seg small" id="whenSeg">
+            <button data-when="now" class="active">Publish now</button>
+            <button data-when="later">Schedule</button>
+          </div>
+          <div id="laterWrap" class="hidden">
+            <input type="datetime-local" id="when" />
+            <div class="chips" id="quickTimes"></div>
+            <p class="muted small" id="whenInfo"></p>
+          </div>
+        </div>
+
+        <button id="submitBtn" class="btn primary block big">🚀 Publish now</button>
+        <p class="error-text center" id="composeError"></p>
+      </section>
+
+      <!-- Queue -->
+      <section id="tab-queue" class="tab hidden">
+        <div class="queue-head">
+          <div class="seg small" id="queueFilter">
+            <button data-f="upcoming" class="active">Upcoming</button>
+            <button data-f="done">Published</button>
+            <button data-f="failed">Problems</button>
+            <button data-f="all">All</button>
+          </div>
+          <button class="icon-btn" id="refreshBtn" title="Refresh">↻</button>
+        </div>
+        <div id="queueList"></div>
+      </section>
+
+      <!-- Accounts -->
+      <section id="tab-accounts" class="tab hidden">
+        <div class="card">
+          <h3>Connect</h3>
+          <div class="connect-row">
+            <a class="btn yt" href="/auth/google/start">▶ Connect YouTube</a>
+            <a class="btn meta" href="/auth/meta/start">f Connect Facebook + Instagram</a>
+          </div>
+          <p class="muted small">Instagram must be a Business or Creator account linked to your Facebook Page. It shows up automatically when you connect Facebook.</p>
+        </div>
+        <div class="card">
+          <h3>Connected</h3>
+          <div id="accountList"></div>
+        </div>
+        <details class="card" id="setupBox">
+          <summary>Setup info</summary>
+          <div id="setupInfo" class="setup"></div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

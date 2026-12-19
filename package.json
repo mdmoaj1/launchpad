@@ -1,0 +1,17 @@
+{
+  "name": "launchpad",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal scheduler that uploads and publishes to YouTube, Facebook Pages and Instagram",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute launchpad --remote --file=schema.sql",
+    "db:init:local": "wrangler d1 execute launchpad --local --file=schema.sql",
+    "logs": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

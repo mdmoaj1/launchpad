@@ -1,0 +1,123 @@
+# 🚀 LaunchPad: upload once, post to YouTube, Facebook and Instagram
+
+A personal dashboard that runs free on Cloudflare. Upload a video or image, pick your channels, and publish now or schedule it. A job runs every minute and publishes anything that's due.
+
+| Type | YouTube | Facebook Page | Instagram |
+|---|---|---|---|
+| ⚡ Short / Reel | Short (adds `#Shorts`) | Reel | Reel |
+| 🎬 Long video | Regular video | Page video | Reel |
+| 🖼️ Post | – | Photo or text/link post | Photo (JPEG) |
+
+**Stack:** Cloudflare Workers (API + dashboard), D1 (SQLite database), R2 (file storage), Cron Triggers (scheduler). No server to manage.
+
+---
+
+## ⚠️ Read these first (platform rules, not code limits)
+
+1. **YouTube "private lock".** Videos uploaded through a *new, unaudited* Google API project are locked to **private**, and that lock can't be appealed. To post publicly, submit your project for the free **YouTube API Services audit** (form linked under step 3). Until it's approved, test with *Private* visibility. Default quota allows about 100 uploads a day.
+2. **Instagram** must be a **Business or Creator** account **linked to a Facebook Page**. Personal IG accounts can't publish through the API.
+3. **Meta app in Development mode** works fine for *your own* Pages and IG, because you're the app admin. You only need Meta App Review if other people will use it.
+4. **Cloudflare free plan** limits each request body to 100 MB. That's why uploads go up in 20 MB chunks, so files up to 5 GB work. Very large YouTube uploads stream straight from storage. If a big upload ever fails with a CPU-limit error in the logs, the $5/mo Workers Paid plan removes that limit.
+
+---
+
+## 1. Cloudflare setup (about 10 minutes)
+
+Needs: a free Cloudflare account, plus Node.js 18+ on your computer.
+
+```bash
+cd launchpad
+npm install
+npx wrangler login
+
+# Database
+npx wrangler d1 create launchpad          # copy the database_id it prints into wrangler.toml
+npm run db:init                            # creates the tables
+
+# File storage (R2 asks you to add a payment method once; the first 10 GB are free)
+npx wrangler r2 bucket create launchpad-media
+
+# Secrets
+npx wrangler secret put ADMIN_PASSWORD     # your dashboard password (make it strong)
+npx wrangler secret put SESSION_SECRET     # any long random string, e.g. from: openssl rand -hex 32
+
+npm run deploy
+```
+
+The deploy prints your URL, e.g. `https://launchpad.<you>.workers.dev`. Put it in `wrangler.toml` → `PUBLIC_URL` (no trailing slash) and run `npm run deploy` again.
+
+Open the URL, log in, then go to **Accounts → Setup info**. It shows the exact redirect URLs you'll need next.
+
+## 2. Connect Facebook + Instagram (Meta)
+
+1. Go to https://developers.facebook.com/apps → **Create app**. Choose the **Business** type, or "Other" → Business.
+2. Add the **Facebook Login for Business** product. Under **Valid OAuth Redirect URIs**, add:
+   `https://YOUR-URL/auth/meta/callback`
+3. Make sure these permissions are available: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `business_management`, `instagram_basic`, `instagram_content_publish`.
+   - If Facebook Login for Business makes you build a **Configuration**, create one with those permissions and save its ID as a secret: `npx wrangler secret put META_CONFIG_ID`
+4. **App settings → Basic:** copy App ID and App Secret:
+   ```bash
+   npx wrangler secret put META_APP_ID
+   npx wrangler secret put META_APP_SECRET
+   ```
+5. In the dashboard: **Accounts → Connect Facebook + Instagram**. Select your Page(s) **and** your IG account on Facebook's screen. Your Pages and linked IG accounts appear automatically. Page tokens made this way don't expire.
+
+## 3. Connect YouTube (Google)
+
+1. Go to https://console.cloud.google.com → create a project → **APIs & Services → Library** → enable **YouTube Data API v3**.
+2. **OAuth consent screen:** choose External, fill in the app name and your email. Add your Google account under **Test users**.
+   - Then click **Publish app** (set it to "In production"). In "Testing" mode, Google expires your login every 7 days. Unverified is fine for personal use; you'll just click through a warning when you connect.
+3. **Credentials → Create credentials → OAuth client ID → Web application.** Authorized redirect URI:
+   `https://YOUR-URL/auth/google/callback`
+4. Save the keys:
+   ```bash
+   npx wrangler secret put GOOGLE_CLIENT_ID
+   npx wrangler secret put GOOGLE_CLIENT_SECRET
+   ```
+5. In the dashboard: **Accounts → Connect YouTube**. To add another channel (e.g. a Brand account), connect again and pick that channel.
+6. **For public uploads:** request the audit at https://support.google.com/youtube/contact/yt_api_form (see the warning at the top).
+
+---
+
+## Using it
+
+- **Compose:** pick a type, drop a file (it uploads right away, with progress), write the title and caption, choose accounts, then **Publish now** or **Schedule**. Quick buttons cover US prime time (7 PM / 9 PM ET), and every time is shown in both your local time and US Eastern.
+- **YouTube settings:** visibility, category, tags, *Made for kids*, and the **AI/altered content** disclosure (tick this for realistic AI visuals).
+- **Queue:** live status per platform, links to the live posts, error messages, **Retry failed**, **Post now**, **Delete**.
+- Failed steps retry automatically (after 2 min, then 10 min) before being marked failed.
+- Images are converted to JPEG in your browser before upload, because Instagram requires JPEG.
+
+### Video tips that avoid rejections
+- MP4 (H.264 + AAC), 9:16 at 1080×1920 for Shorts and Reels.
+- YouTube Shorts: 3 minutes or less. Instagram Reels via the API: under 15 minutes, max 1 GB.
+
+## Local development
+
+```bash
+cp .dev.vars.example .dev.vars   # fill in values
+npm run db:init:local
+npm run dev                      # http://localhost:8787
+curl http://localhost:8787/cdn-cgi/handler/scheduled   # run the scheduler once
+```
+Note: Google and Meta can't fetch files from `localhost`, so real publishing only works once deployed.
+
+## Troubleshooting
+- `npm run logs` streams live server logs.
+- **"Set PUBLIC_URL…"** → fill in `PUBLIC_URL` in wrangler.toml and redeploy.
+- **YouTube "invalid_grant" / sign-in expired** → your consent screen is still in Testing mode (step 3.2). Publish it, then reconnect.
+- **Instagram ERROR status** → usually the video format. Re-export as H.264 MP4.
+- **Meta "permission" errors** → reconnect and make sure you ticked every Page and IG account on the Facebook screen.
+- Graph API version is set in `wrangler.toml` (`META_GRAPH_VERSION`). Bump it when Meta retires a version.
+
+## Files
+```
+src/index.js          routes
+src/auth.js           password login, signed session cookie
+src/oauth.js          Google + Meta sign-in, token refresh
+src/media.js          chunked uploads to R2, signed expiring media links
+src/posts.js          create / list / retry / reschedule / delete
+src/scheduler.js      the every-minute job, retries, locking
+src/publishers/       youtube.js, facebook.js, instagram.js
+public/               dashboard (HTML/CSS/JS, no build step)
+schema.sql            database tables
+```
