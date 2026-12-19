@@ -1,3 +1,4 @@
+import { mountInsights } from './insights.js';
 // LaunchPad dashboard (no build step)
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -31,6 +32,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
 
+let insights = null;
 const state = {
   accounts: [],
   posts: [],
@@ -125,7 +127,8 @@ function setTab(name) {
   if (location.hash !== `#${name}`) history.replaceState(null, '', `${location.pathname}${location.search}#${name}`);
   if (name === 'queue') loadPosts();
   if (name === 'accounts') { loadAccounts(); loadSetup(); }
-  if (name === 'settings') loadAccounts();
+  if (name === 'settings') { loadAccounts(); loadMcp(); } else mcpCreated = null;
+  if (name === 'insights' && insights) insights.load();
   window.scrollTo({ top: 0 });
 }
 document.addEventListener('click', (e) => {
@@ -623,7 +626,15 @@ function resetComposer() {
 
 // ---------------- AI writer ----------------
 $('#aiChannel').value = store.get('lp.channel') || DEFAULT_CHANNEL;
-$('#aiChannel').addEventListener('change', () => store.set('lp.channel', $('#aiChannel').value.trim()));
+$('#aiChannel').addEventListener('change', () => saveChannel($('#aiChannel').value.trim(), false));
+$('#channelDesc').value = $('#aiChannel').value;
+async function saveChannel(text, announce = true) {
+  store.set('lp.channel', text);
+  $('#aiChannel').value = text; $('#channelDesc').value = text;
+  try { await api('/api/settings/channel', { method: 'POST', body: { description: text } }); if (announce) toast('Saved'); }
+  catch (e) { if (announce) toast(e.message, 'bad'); }
+}
+$('#channelSave').addEventListener('click', () => saveChannel($('#channelDesc').value.trim()));
 
 $('#aiToggle').addEventListener('click', () => {
   const open = $('#aiPanel').classList.toggle('hidden') === false;
@@ -861,6 +872,52 @@ async function loadSetup() {
   } catch {}
 }
 
+// ---------------- AI tools (MCP) ----------------
+let mcpCreated = null; // shown until you leave Settings
+async function loadMcp(justCreated) {
+  if (justCreated) mcpCreated = justCreated;
+  justCreated = mcpCreated;
+  const box = $('#mcpBox');
+  try {
+    const m = await api('/api/mcp');
+    const created = justCreated ? `
+      <div class="mcp-new">
+        <p class="small"><b>Your connector URL.</b> Copy it now: it won't be shown again. Anyone with it can read your analytics.</p>
+        <div class="copyrow"><input readonly value="${esc(justCreated.url)}" id="mcpUrl"><button class="btn primary sm" id="mcpCopy">Copy</button></div>
+      </div>` : '';
+    box.innerHTML = `
+      ${created}
+      <div class="setup">
+        <div class="row"><span>Status</span><span class="${m.enabled ? 'ok' : 'no'}">${m.enabled ? `On, key ending ${esc(m.hint)}` : 'Off'}</span></div>
+        <div class="row"><span>Server address</span><code>${esc(m.endpoint)}</code></div>
+      </div>
+      <div class="mcp-actions">
+        <button class="btn ${m.enabled ? '' : 'primary'} sm" id="mcpCreate">${m.enabled ? 'Create a new URL' : 'Create connector URL'}</button>
+        ${m.enabled ? '<button class="linkbtn danger" id="mcpRevoke">Turn off</button>' : ''}
+      </div>
+      <details class="howto">
+        <summary>How to connect</summary>
+        <ol class="small">
+          <li><b>Claude:</b> Settings, Connectors, Add custom connector. Name it LaunchPad and paste the URL.</li>
+          <li><b>ChatGPT:</b> Settings, Apps and Connectors, Create (developer mode). Paste the URL and choose no authentication.</li>
+          <li><b>Cursor, VS Code and other MCP apps:</b> add a remote MCP server with the URL.</li>
+        </ol>
+        <p class="small muted">Then ask things like "How did my Shorts do this month?" or "What should I post next week to grow faster?"</p>
+      </details>`;
+    $('#mcpCreate').addEventListener('click', async () => {
+      if (m.enabled && !confirm('Create a new URL? The old one stops working right away.')) return;
+      try { loadMcp(await api('/api/mcp/key', { method: 'POST' })); } catch (e) { toast(e.message, 'bad'); }
+    });
+    $('#mcpRevoke')?.addEventListener('click', async () => {
+      if (!confirm('Turn off AI tool access? Connected tools stop working.')) return;
+      try { await api('/api/mcp/key', { method: 'DELETE' }); mcpCreated = null; loadMcp(); toast('AI tool access turned off'); } catch (e) { toast(e.message, 'bad'); }
+    });
+    $('#mcpCopy')?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($('#mcpUrl').value); toast('Copied'); } catch { $('#mcpUrl').select(); }
+    });
+  } catch (e) { box.innerHTML = `<p class="error-text">${esc(e.message)}</p>`; }
+}
+
 // ---------------- Boot ----------------
 async function boot() {
   try { await api('/api/me'); } catch { return; }
@@ -871,17 +928,18 @@ async function boot() {
   if (params.has('connected') || params.has('error')) history.replaceState(null, '', location.pathname + location.hash);
 
   try { const s = await api('/api/status'); state.storage = s.storage || 'drive'; state.aiOn = !!s.ai; } catch {}
+  if (!insights) insights = mountInsights({ api, toast, setTab });
   quickTimes();
   ytSummary();
   setType('short');
   updateCounts();
   await loadAccounts();
   loadPosts();
-  const tab = (location.hash || '#compose').slice(1);
-  setTab(['compose', 'queue', 'accounts', 'settings'].includes(tab) ? tab : 'compose');
+  const tab = (location.hash || '#insights').slice(1);
+  setTab(TABS.includes(tab) ? tab : 'insights');
 }
 
-const TABS = ['compose', 'queue', 'accounts', 'settings'];
+const TABS = ['insights', 'compose', 'queue', 'accounts', 'settings'];
 window.addEventListener('hashchange', () => {
   const t = location.hash.slice(1);
   if (TABS.includes(t) && $(`#tab-${t}`).classList.contains('hidden') && !$('#app').classList.contains('hidden')) setTab(t);

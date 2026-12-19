@@ -30,7 +30,8 @@
     <header class="topbar">
       <div class="wordmark"><span class="mark">L</span>LaunchPad</div>
       <nav class="nav" id="nav" aria-label="Main">
-        <button data-tab="compose" class="active">Compose</button>
+        <button data-tab="insights" class="active">Insights</button>
+        <button data-tab="compose">Publish</button>
         <button data-tab="queue">Queue <span class="count-badge hidden" data-badge></span></button>
         <button data-tab="accounts">Accounts</button>
         <button data-tab="settings">Settings</button>
@@ -40,7 +41,9 @@
 
     <main>
       <!-- ================= Compose ================= -->
-      <section id="tab-compose" class="tab compose">
+      <section id="tab-insights" class="tab insights"></section>
+
+      <section id="tab-compose" class="tab compose hidden">
         <div class="editor">
           <div class="block postto-block">
             <div class="block-head">
@@ -248,12 +251,28 @@
           <p class="small muted">Choose which channels and Pages appear in the Post to bar. Hidden accounts stay connected, and anything already scheduled to them still goes out.</p>
           <div id="visList"></div>
         </div>
+
+        <div class="panel settings-panel">
+          <h2>Connect AI tools</h2>
+          <p class="small muted">Let Claude, ChatGPT and other AI tools that support MCP read your LaunchPad analytics. They can only read numbers and post status; they can't publish or change anything.</p>
+          <div id="mcpBox"></div>
+        </div>
+
+        <div class="panel settings-panel">
+          <h2>About your channel</h2>
+          <p class="small muted">Used by AI writing and the AI growth plan to match your niche and audience.</p>
+          <textarea id="channelDesc" rows="3"></textarea>
+          <div class="row-end"><button class="btn sm" id="channelSave">Save</button></div>
+        </div>
       </section>
     </main>
 
     <nav class="bottom-nav" id="bottomNav" aria-label="Main">
-      <button data-tab="compose" class="active">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Compose
+      <button data-tab="insights" class="active">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>Insights
+      </button>
+      <button data-tab="compose">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Publish
       </button>
       <button data-tab="queue">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>Queue<span class="count-badge hidden" data-badge></span>

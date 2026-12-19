@@ -1,4 +1,6 @@
 import { aiWrite } from './ai.js';
+import { dailySnapshots, overview } from './analytics.js';
+import { handleMcp, insightsAdvice, mcpCreateKey, mcpRevokeKey, mcpStatus } from './mcp.js';
 import { handleLogin, handleLogout, isAuthed } from './auth.js';
 import { deleteAccount, listAccounts, setAccountHidden } from './db.js';
 import { driveComplete, driveStart, mediaAbort, mediaComplete, mediaCreate, mediaPart, serveMedia } from './media.js';
@@ -32,6 +34,7 @@ async function route(request, env) {
 
   // Public routes
   if (p.startsWith('/m/') && (m === 'GET' || m === 'HEAD')) return serveMedia(request, env);
+  if (p === '/mcp') return handleMcp(request, env);
   if (p === '/api/login' && m === 'POST') return handleLogin(request, env);
   if (p === '/api/logout' && m === 'POST') return handleLogout();
 
@@ -49,6 +52,19 @@ async function route(request, env) {
 
   if (p === '/api/me') return json({ ok: true });
   if (p === '/api/ai/write' && m === 'POST') return aiWrite(request, env);
+  if (p === '/api/insights' && m === 'GET') {
+    const q = url.searchParams;
+    return json(await overview(env, { days: +q.get('days') || 28, platform: q.get('platform') || 'all', fresh: q.get('fresh') === '1' }));
+  }
+  if (p === '/api/insights/advice' && m === 'POST') return insightsAdvice(request, env);
+  if (p === '/api/mcp' && m === 'GET') return mcpStatus(request, env);
+  if (p === '/api/mcp/key' && m === 'POST') return mcpCreateKey(request, env);
+  if (p === '/api/mcp/key' && m === 'DELETE') return mcpRevokeKey(env);
+  if (p === '/api/settings/channel' && m === 'POST') {
+    const { description } = await readJson(request);
+    await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('channel_description', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(description || '').slice(0, 500)).run();
+    return json({ ok: true });
+  }
   if (p === '/api/status') return status(request, env);
 
   if (p === '/api/accounts/meta-token' && m === 'POST') return metaConnectToken(request, env);
@@ -98,5 +114,7 @@ export default {
 
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(runScheduler(env).catch((e) => console.error('scheduler:', e)));
+    // Once a day (first run after 00:05 UTC) record follower counts for growth history
+    if (new Date(_event.scheduledTime).getUTCMinutes() % 15 === 5) ctx.waitUntil(dailySnapshots(env).catch((e) => console.error('snapshots:', e)));
   },
 };

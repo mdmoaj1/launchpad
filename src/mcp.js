@@ -1,0 +1,257 @@
+// MCP server (Streamable HTTP, JSON responses) so Claude and other AI tools can read
+// LaunchPad analytics. Read-only. Protected by a private key you create in Settings.
+import { groqJson } from './ai.js';
+import { overview } from './analytics.js';
+import { err, json, randomId, readJson, requestOrigin } from './util.js';
+
+const enc = new TextEncoder();
+const sha256 = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+// ---------- key management (dashboard) ----------
+export async function mcpStatus(request, env) {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'mcp_key'").first();
+  const info = row?.value ? JSON.parse(row.value) : null;
+  return json({ enabled: !!info, createdAt: info?.createdAt || null, hint: info?.hint || null, endpoint: `${requestOrigin(env, request)}/mcp` });
+}
+
+export async function mcpCreateKey(request, env) {
+  const key = 'lp_' + randomId(24);
+  const info = { hash: await sha256(key), createdAt: Date.now(), hint: key.slice(-4) };
+  await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('mcp_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify(info)).run();
+  const endpoint = `${requestOrigin(env, request)}/mcp`;
+  return json({ key, endpoint, url: `${endpoint}?key=${key}` });
+}
+
+export async function mcpRevokeKey(env) {
+  await env.DB.prepare("DELETE FROM settings WHERE key = 'mcp_key'").run();
+  return json({ ok: true });
+}
+
+async function mcpAuthorized(request, env) {
+  const url = new URL(request.url);
+  const auth = request.headers.get('authorization') || '';
+  const given = url.searchParams.get('key') || (auth.startsWith('Bearer ') ? auth.slice(7) : '');
+  if (!given) return false;
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'mcp_key'").first();
+  if (!row?.value) return false;
+  return JSON.parse(row.value).hash === (await sha256(given));
+}
+
+// ---------- tools ----------
+const daysProp = { type: 'integer', enum: [7, 28, 90], description: 'Length of the period in days (7, 28 or 90). Default 28.' };
+const platformProp = { type: 'string', enum: ['all', 'youtube', 'facebook', 'instagram'], description: 'Which platform. Default all.' };
+
+const TOOLS = [
+  {
+    name: 'get_overview',
+    description: 'Headline growth numbers across YouTube, Facebook and Instagram: total followers, views, engagements, watch time and new followers for the period with the previous period for comparison, per-account totals, the Road to 1M projection, and plain-language findings.',
+    inputSchema: { type: 'object', properties: { days: daysProp, platform: platformProp } },
+  },
+  {
+    name: 'get_daily_metrics',
+    description: 'Day-by-day series per platform for one metric: views (YouTube views, Facebook media views, Instagram reach), newFollowers (net on YouTube, gained on Facebook and Instagram), engagements, or watchMinutes (YouTube only).',
+    inputSchema: {
+      type: 'object',
+      properties: { days: daysProp, platform: platformProp, metric: { type: 'string', enum: ['views', 'newFollowers', 'engagements', 'watchMinutes'] } },
+      required: ['metric'],
+    },
+  },
+  {
+    name: 'get_top_content',
+    description: 'Best-performing videos and posts in the period with views, engagements, engagement rate, format (Short, Video, Reel, Post), and for YouTube average view percentage and subscribers gained.',
+    inputSchema: { type: 'object', properties: { days: daysProp, platform: platformProp, limit: { type: 'integer', minimum: 1, maximum: 12 } } },
+  },
+  {
+    name: 'get_audience',
+    description: 'YouTube audience: top countries by views and traffic sources (Shorts feed, search, suggested videos and so on).',
+    inputSchema: { type: 'object', properties: { days: daysProp } },
+  },
+  {
+    name: 'get_road_to_million',
+    description: 'Progress toward 1,000,000 total followers: current total, followers left, current daily pace, projected dates for 10K, 100K and 1M, and daily growth needed to reach 1M in 6, 12 or 24 months.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_follower_history',
+    description: 'Daily follower counts per account recorded by LaunchPad (one snapshot per day since LaunchPad was connected).',
+    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 7, maximum: 365 } } },
+  },
+  {
+    name: 'list_posts',
+    description: 'Posts scheduled or published through LaunchPad, with their status on each platform and links to the live posts.',
+    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['upcoming', 'published', 'failed', 'all'] }, limit: { type: 'integer', minimum: 1, maximum: 50 } } },
+  },
+];
+
+const iso = (ts) => (ts ? new Date(ts).toISOString().slice(0, 10) : null);
+
+async function runTool(env, name, args = {}) {
+  const days = [7, 28, 90].includes(+args.days) ? +args.days : 28;
+  const platform = args.platform || 'all';
+  switch (name) {
+    case 'get_overview': {
+      const o = await overview(env, { days, platform });
+      return {
+        period: `${o.dates[0]} to ${o.dates.at(-1)} (${days} days)`,
+        totals: o.kpis,
+        accounts: o.accounts.map((a) => ({ name: a.name, platform: a.platform, followers: a.followers, period: a.totals, previousPeriod: a.prevTotals, problems: a.errors })),
+        roadToMillion: roadText(o.road),
+        findings: o.insights.map((i) => i.text),
+      };
+    }
+    case 'get_daily_metrics': {
+      const o = await overview(env, { days, platform });
+      const metric = args.metric || 'views';
+      return Object.fromEntries(Object.entries(o.series).map(([p, byDay]) => [p, Object.entries(byDay).map(([date, v]) => ({ date, value: v[metric] }))]));
+    }
+    case 'get_top_content': {
+      const o = await overview(env, { days, platform });
+      return o.top.slice(0, Math.min(12, +args.limit || 10)).map((t) => ({
+        title: t.title, platform: t.platform, account: t.account, format: t.format, url: t.url, published: iso(t.published),
+        views: t.views, engagements: t.engagements, engagementRate: t.engagementRate != null ? +(t.engagementRate * 100).toFixed(2) + '%' : null,
+        avgViewPercent: t.avgViewPct ?? undefined, subscribersGained: t.newFollowers ?? undefined,
+      }));
+    }
+    case 'get_audience': {
+      const o = await overview(env, { days, platform: 'youtube' });
+      return o.audience || { note: 'Connect YouTube to see audience data.' };
+    }
+    case 'get_road_to_million': {
+      const o = await overview(env, { days: 28 });
+      return roadText(o.road);
+    }
+    case 'get_follower_history': {
+      const d = Math.min(365, Math.max(7, +args.days || 90));
+      const since = iso(Date.now() - d * 86400_000);
+      const { results } = await env.DB.prepare(
+        'SELECT s.day, s.platform, a.name, s.followers FROM snapshots s LEFT JOIN accounts a ON a.id = s.account_id WHERE s.day >= ? ORDER BY s.day'
+      ).bind(since).all().catch(() => ({ results: [] }));
+      return results;
+    }
+    case 'list_posts': {
+      const limit = Math.min(50, +args.limit || 20);
+      const status = args.status || 'all';
+      const { results: posts } = await env.DB.prepare('SELECT id, type, title, caption, scheduled_at FROM posts ORDER BY scheduled_at DESC LIMIT 100').all();
+      const { results: targets } = await env.DB.prepare('SELECT t.post_id, t.platform, t.format, t.status, t.remote_url, t.error, a.name FROM targets t LEFT JOIN accounts a ON a.id = t.account_id').all();
+      const byPost = {};
+      for (const t of targets) (byPost[t.post_id] ||= []).push(t);
+      return posts.map((p) => ({
+        title: p.title || (p.caption || '').split('\n')[0], type: p.type, scheduledFor: new Date(p.scheduled_at).toISOString(),
+        targets: (byPost[p.id] || []).map((t) => ({ account: t.name, platform: t.platform, format: t.format, status: t.status, url: t.remote_url, error: t.error })),
+      })).filter((p) => {
+        const s = p.targets.map((t) => t.status);
+        if (status === 'upcoming') return s.some((x) => x === 'pending' || x === 'processing');
+        if (status === 'published') return s.includes('published');
+        if (status === 'failed') return s.includes('failed');
+        return true;
+      }).slice(0, limit);
+    }
+    default:
+      throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32602 });
+  }
+}
+
+function roadText(road) {
+  if (!road) return { note: 'No follower counts yet. Connect accounts in LaunchPad.' };
+  return {
+    totalFollowers: road.total, followersLeftTo1M: road.left, progressPercent: +(road.progress * 100).toFixed(3),
+    currentPacePerDay: road.perDay != null ? Math.round(road.perDay) : null,
+    projected1MDate: iso(road.eta),
+    milestones: road.milestones.map((m) => ({ followers: m.at, reached: m.reached, projectedDate: iso(m.eta) })),
+    neededPerDay: Object.fromEntries(road.targets.map((t) => [`in${t.months}Months`, t.perDay])),
+  };
+}
+
+// ---------- JSON-RPC endpoint ----------
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'POST, OPTIONS',
+  'access-control-allow-headers': 'content-type, authorization, mcp-session-id, mcp-protocol-version',
+  'access-control-expose-headers': 'mcp-session-id',
+};
+const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
+const rpcErr = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+
+export async function handleMcp(request, env) {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  if (request.method === 'GET') return new Response('This MCP server answers POST requests (Streamable HTTP).', { status: 405, headers: { ...CORS, allow: 'POST' } });
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: CORS });
+  if (!(await mcpAuthorized(request, env))) {
+    return json(rpcErr(null, -32001, 'Missing or wrong LaunchPad key. Create one in LaunchPad, Settings, Connect AI tools.'), 401, CORS);
+  }
+
+  let body;
+  try { body = await request.json(); } catch { return json(rpcErr(null, -32700, 'Parse error'), 400, CORS); }
+  const batch = Array.isArray(body) ? body : [body];
+  const replies = [];
+  for (const msg of batch) {
+    const reply = await handleMessage(env, msg);
+    if (reply) replies.push(reply);
+  }
+  if (!replies.length) return new Response(null, { status: 202, headers: CORS });
+  return json(Array.isArray(body) ? replies : replies[0], 200, CORS);
+}
+
+async function handleMessage(env, msg) {
+  const { id, method, params = {} } = msg || {};
+  const isNotification = id === undefined || id === null;
+  try {
+    switch (method) {
+      case 'initialize':
+        return rpc(id, {
+          protocolVersion: params.protocolVersion || '2025-06-18',
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: 'launchpad-analytics', title: 'LaunchPad Analytics', version: '1.0.0' },
+          instructions: 'Read-only growth analytics for a creator\'s YouTube channel, Facebook Page and Instagram account. Use get_overview first, then drill down. Numbers come straight from the platforms\' APIs; YouTube data can lag 1–2 days.',
+        });
+      case 'notifications/initialized':
+      case 'notifications/cancelled':
+        return null;
+      case 'ping':
+        return rpc(id, {});
+      case 'tools/list':
+        return rpc(id, { tools: TOOLS });
+      case 'tools/call': {
+        const data = await runTool(env, params.name, params.arguments || {});
+        return rpc(id, { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }], structuredContent: Array.isArray(data) ? { items: data } : data });
+      }
+      default:
+        return isNotification ? null : rpcErr(id, -32601, `Method not found: ${method}`);
+    }
+  } catch (e) {
+    if (isNotification) return null;
+    if (e.code === -32602) return rpcErr(id, -32602, e.message);
+    return rpc(id, { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true });
+  }
+}
+
+// ---------- AI growth advice (dashboard) ----------
+export async function insightsAdvice(request, env) {
+  const { days = 28, platform = 'all' } = await readJson(request);
+  const o = await overview(env, { days, platform });
+  const summary = {
+    period_days: o.days,
+    totals: o.kpis,
+    accounts: o.accounts.map((a) => ({ platform: a.platform, followers: a.followers, period: a.totals, previous: a.prevTotals })),
+    road_to_1M: roadText(o.road),
+    top_content: o.top.slice(0, 8).map((t) => ({ title: t.title, platform: t.platform, format: t.format, views: t.views, engagements: t.engagements, avgViewPct: t.avgViewPct, subsGained: t.newFollowers })),
+    traffic: o.audience?.traffic, countries: o.audience?.countries,
+    findings: o.insights.map((i) => i.text),
+  };
+  try {
+    const out = await groqJson(env,
+      'You are a YouTube and short-form growth strategist. You only use the numbers given. You answer with valid JSON only.',
+      `Channel: ${String((await readChannel(env)) || 'faceless channel about space, aliens, mysteries and history for a US audience')}\n` +
+      `Analytics JSON:\n${JSON.stringify(summary).slice(0, 12000)}\n\n` +
+      'Give the 5 highest-impact actions for the next 2 weeks to grow toward 1M followers. Each must cite a specific number from the data, be concrete (what to post, when, which format), and be one or two short sentences. ' +
+      'Also write a one-sentence headline diagnosis. Reply as {"headline":"...","actions":[{"title":"short imperative","detail":"..."}]}');
+    return json({ headline: String(out.headline || ''), actions: (out.actions || []).slice(0, 6) });
+  } catch (e) {
+    return err(e.status === 400 ? e.message : `AI advice failed: ${e.message}`, e.status === 400 ? 400 : 502);
+  }
+}
+async function readChannel(env) {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'channel_description'").first().catch(() => null);
+  return row?.value;
+}

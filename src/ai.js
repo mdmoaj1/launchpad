@@ -34,14 +34,14 @@ function buildPrompt(b) {
   ].filter(Boolean).join('\n');
 }
 
-async function callGroq(env, model, prompt) {
+async function callGroq(env, model, prompt, system = 'You are a sharp social media copywriter. You always answer with valid JSON only.') {
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, 'content-type': 'application/json' },
     body: JSON.stringify({
       model,
       messages: [
-        { role: 'system', content: 'You are a sharp social media copywriter. You always answer with valid JSON only.' },
+        { role: 'system', content: system },
         { role: 'user', content: prompt },
       ],
       temperature: 0.8,
@@ -57,6 +57,23 @@ async function callGroq(env, model, prompt) {
     throw e;
   }
   return data.choices?.[0]?.message?.content || '';
+}
+
+/** Ask Groq for a JSON object; tries fallback models if one is retired. */
+export async function groqJson(env, system, prompt) {
+  if (!env.GROQ_API_KEY) throw Object.assign(new Error('Add the GROQ_API_KEY secret in Cloudflare to use AI features.'), { status: 400 });
+  const models = [...new Set([env.GROQ_MODEL, ...FALLBACK_MODELS].filter(Boolean))];
+  let lastError;
+  for (const model of models) {
+    try {
+      const text = await callGroq(env, model, prompt, system);
+      return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    } catch (e) {
+      lastError = e;
+      if (!(e.status === 404 || /model/i.test(e.message))) break;
+    }
+  }
+  throw lastError;
 }
 
 export async function aiWrite(request, env) {

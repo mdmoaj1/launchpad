@@ -25,6 +25,7 @@ const done = (query) => redirect(`/?${query}#accounts`, [clearState]);
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/youtube.upload',
   'https://www.googleapis.com/auth/youtube.readonly',
+  'https://www.googleapis.com/auth/yt-analytics.readonly', // channel analytics
   'https://www.googleapis.com/auth/drive.file', // only files LaunchPad itself creates
 ];
 
@@ -115,6 +116,8 @@ const META_SCOPES = [
   'business_management',
   'instagram_basic',
   'instagram_content_publish',
+  'read_insights',
+  'instagram_manage_insights',
 ];
 
 export function metaStart(request, env) {

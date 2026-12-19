@@ -86,6 +86,25 @@ Page tokens made from a long-lived token don't expire. They stop working if you 
 
 ---
 
+## Insights (analytics)
+The Insights tab is the home screen. It shows your progress to 1M followers (a log-scale rail, current pace, projected dates and the daily growth needed for 6, 12 or 24 months), views, new followers, engagement and watch time with the previous period for comparison, day-by-day charts per platform, top content, where YouTube views come from, top countries, plain-language findings, and an AI growth plan.
+
+To turn on real data:
+1. **YouTube:** in Google Cloud → APIs & Services → Library, enable **YouTube Analytics API**. Then in LaunchPad → Accounts, connect YouTube again so it can read analytics.
+2. **Facebook and Instagram:** in your Meta app's use cases, add the **read_insights** and **instagram_manage_insights** permissions. Then reconnect (or generate a new token in Graph API Explorer with those two added).
+3. LaunchPad records follower counts once a day, so the "Followers gained" chart grows from the day you set it up. Instagram only shares some insights once an account has 100 followers.
+
+Numbers come straight from the platforms. Since November 2025 Meta reports *views* instead of *impressions*, so LaunchPad uses `page_media_view` on Facebook and `views` and `reach` on Instagram. Results are cached for an hour; **Refresh** fetches new numbers.
+
+## Connect Claude and other AI tools (MCP)
+LaunchPad has a read-only MCP server at `/mcp`, so Claude, ChatGPT, Cursor and other MCP apps can read your analytics and post status.
+1. LaunchPad → **Settings → Connect AI tools → Create connector URL**, and copy it. It's shown once.
+2. **Claude:** Settings → Connectors → Add custom connector → paste the URL.
+   **ChatGPT:** Settings → Apps and Connectors → Create (developer mode) → paste the URL, no authentication.
+3. Ask things like "How did my Shorts do this month?" or "What should I post next week to grow faster?"
+
+Tools: `get_overview`, `get_daily_metrics`, `get_top_content`, `get_audience`, `get_road_to_million`, `get_follower_history`, `list_posts`. Anyone with the URL can read your analytics, so keep it private. **Turn off** or **Create a new URL** cuts off the old one immediately.
+
 ## AI writing (optional)
 LaunchPad can write titles, captions, hashtags and YouTube tags with Groq.
 1. Create a free API key at https://console.groq.com/keys
@@ -143,6 +162,10 @@ src/oauth.js          Google + Meta sign-in, token refresh
 src/media.js          uploads (Drive or R2), signed expiring media links
 src/storage.js        Google Drive / R2 storage
 src/ai.js             AI writing with Groq
+src/analytics.js      YouTube, Facebook and Instagram analytics, Road to 1M, daily snapshots
+src/mcp.js            MCP server for AI tools, AI growth plan
+public/insights.js    Insights page
+public/charts.js      SVG charts (line with hover and table view, bars, sparklines)
 src/posts.js          create / list / retry / reschedule / delete
 src/scheduler.js      the every-minute job, retries, locking
 src/publishers/       youtube.js, facebook.js, instagram.js
