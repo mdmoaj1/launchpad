@@ -1,3 +1,4 @@
+import { aiWrite } from './ai.js';
 import { handleLogin, handleLogout, isAuthed } from './auth.js';
 import { deleteAccount, listAccounts } from './db.js';
 import { driveComplete, driveStart, mediaAbort, mediaComplete, mediaCreate, mediaPart, serveMedia } from './media.js';
@@ -20,6 +21,7 @@ function status(request, env) {
     },
     graphVersion: env.META_GRAPH_VERSION || 'v26.0',
     storage: storageMode(env),
+    ai: !!env.GROQ_API_KEY,
   });
 }
 
@@ -46,6 +48,7 @@ async function route(request, env) {
   if (p === '/auth/meta/callback') return metaCallback(request, env);
 
   if (p === '/api/me') return json({ ok: true });
+  if (p === '/api/ai/write' && m === 'POST') return aiWrite(request, env);
   if (p === '/api/status') return status(request, env);
 
   if (p === '/api/accounts/meta-token' && m === 'POST') return metaConnectToken(request, env);

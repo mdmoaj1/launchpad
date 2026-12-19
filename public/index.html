@@ -3,175 +3,254 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0d17" />
-  <title>LaunchPad · Post everywhere</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚀</text></svg>" />
+  <meta name="theme-color" content="#F1F2EF" />
+  <title>LaunchPad</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2316181C'/><path d='M10 22V10h3v9.5h7V22z' fill='%23F1F2EF'/></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <div class="stars" aria-hidden="true"></div>
-
   <!-- Login -->
   <section id="login" class="login hidden">
-    <form id="loginForm" class="card login-card">
-      <div class="logo">🚀</div>
-      <h1>LaunchPad</h1>
-      <p class="muted">Upload once. Post to YouTube, Facebook and Instagram.</p>
-      <input id="password" type="password" placeholder="Password" autocomplete="current-password" required />
+    <form id="loginForm" class="login-box">
+      <div class="wordmark big"><span class="mark">L</span>LaunchPad</div>
+      <p class="muted">Upload once. Publish to YouTube, Facebook and Instagram.</p>
+      <label class="field">
+        <span>Password</span>
+        <input id="password" type="password" autocomplete="current-password" required />
+      </label>
       <button class="btn primary block" type="submit">Log in</button>
-      <p id="loginError" class="error-text"></p>
+      <p id="loginError" class="error-text" role="alert"></p>
     </form>
   </section>
 
-  <!-- App -->
   <div id="app" class="hidden">
     <header class="topbar">
-      <div class="brand"><span>🚀</span> LaunchPad</div>
-      <nav class="tabs" id="tabs">
+      <div class="wordmark"><span class="mark">L</span>LaunchPad</div>
+      <nav class="nav" id="nav" aria-label="Main">
         <button data-tab="compose" class="active">Compose</button>
-        <button data-tab="queue">Queue <span id="queueBadge" class="badge hidden"></span></button>
+        <button data-tab="queue">Queue <span class="count-badge hidden" data-badge></span></button>
         <button data-tab="accounts">Accounts</button>
       </nav>
-      <button id="logoutBtn" class="icon-btn" title="Log out">⏻</button>
+      <button id="logoutBtn" class="btn ghost sm">Log out</button>
     </header>
 
     <main>
-      <!-- Compose -->
-      <section id="tab-compose" class="tab">
-        <div class="card">
-          <div class="seg" id="typeSeg">
-            <button data-type="short" class="active">⚡ Short / Reel</button>
-            <button data-type="long">🎬 Long video</button>
-            <button data-type="post">🖼️ Post</button>
-          </div>
-
-          <label class="drop" id="drop">
-            <input type="file" id="fileInput" hidden />
-            <div class="drop-empty" id="dropEmpty">
-              <div class="drop-icon">⬆️</div>
-              <div><b>Tap to choose a file</b> or drop it here</div>
-              <div class="muted small" id="dropHint">Vertical 9:16 video, MP4</div>
+      <!-- ================= Compose ================= -->
+      <section id="tab-compose" class="tab compose">
+        <div class="editor">
+          <div class="block">
+            <h2>Format</h2>
+            <div class="formats" id="typeSeg" role="radiogroup" aria-label="Format">
+              <button role="radio" data-type="short" class="active">
+                <span class="shape s-vert"></span>
+                <span><b>Short / Reel</b><small>Vertical 9:16, up to 3 min</small></span>
+              </button>
+              <button role="radio" data-type="long">
+                <span class="shape s-wide"></span>
+                <span><b>Long video</b><small>Horizontal 16:9</small></span>
+              </button>
+              <button role="radio" data-type="post">
+                <span class="shape s-square"></span>
+                <span><b>Post</b><small>Photo or text</small></span>
+              </button>
             </div>
-            <div class="drop-preview hidden" id="dropPreview"></div>
-          </label>
-          <div class="progress hidden" id="progress"><div id="progressBar"></div><span id="progressText"></span></div>
-
-          <div id="titleWrap" class="field">
-            <label for="title">YouTube title <span class="count" id="titleCount">0/100</span></label>
-            <input id="title" maxlength="100" placeholder="The signal NASA can't explain…" />
           </div>
 
-          <div class="field">
-            <label for="caption">Caption / description <span class="count" id="captionCount">0/2200</span></label>
-            <textarea id="caption" rows="5" placeholder="Write your caption and #hashtags…"></textarea>
-            <div class="muted small" id="hashtagInfo"></div>
+          <div class="block">
+            <h2>Media</h2>
+            <label class="drop" id="drop">
+              <input type="file" id="fileInput" hidden />
+              <div class="drop-empty" id="dropEmpty">
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span><b>Choose a file</b> or drop it here</span>
+                <small id="dropHint">MP4 or MOV, vertical</small>
+              </div>
+              <div class="drop-file hidden" id="dropFile"></div>
+            </label>
+            <div class="progress hidden" id="progress" aria-live="polite"><div id="progressBar"></div></div>
+            <p class="progress-text small muted" id="progressText"></p>
           </div>
 
-          <div id="linkWrap" class="field hidden">
-            <label for="link">Link (Facebook only, optional)</label>
-            <input id="link" type="url" placeholder="https://…" />
+          <div class="block">
+            <div class="block-head">
+              <h2>Title and caption</h2>
+              <button class="btn ghost sm" id="aiToggle" aria-expanded="false">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+                Write with AI
+              </button>
+            </div>
+
+            <div class="ai-panel hidden" id="aiPanel">
+              <label class="field">
+                <span>What's it about?</span>
+                <textarea id="aiTopic" rows="3" placeholder="e.g. The Wow! signal: a 72-second radio burst from 1977 that was never detected again"></textarea>
+              </label>
+              <div class="ai-row">
+                <label class="field grow">
+                  <span>Tone</span>
+                  <select id="aiTone">
+                    <option value="mysterious and suspenseful">Mysterious</option>
+                    <option value="dramatic and urgent">Dramatic</option>
+                    <option value="curious and educational">Educational</option>
+                    <option value="casual and fun">Casual</option>
+                  </select>
+                </label>
+                <button class="btn primary" id="aiGo">Write</button>
+              </div>
+              <details class="channel-desc">
+                <summary>Channel description</summary>
+                <textarea id="aiChannel" rows="2"></textarea>
+                <small class="muted">Saved on this device. The AI uses it to match your style.</small>
+              </details>
+              <div id="aiResult" class="ai-result hidden"></div>
+              <p class="error-text" id="aiError" role="alert"></p>
+            </div>
+
+            <label class="field" id="titleWrap">
+              <span>Title <em class="count" id="titleCount">0 / 100</em></span>
+              <input id="title" maxlength="100" placeholder="Used on YouTube and Facebook videos" />
+            </label>
+            <label class="field">
+              <span>Caption <em class="count" id="captionCount">0 / 2,200</em></span>
+              <textarea id="caption" rows="6" placeholder="Description and #hashtags"></textarea>
+            </label>
+            <label class="field hidden" id="linkWrap">
+              <span>Link <em class="count">Facebook only</em></span>
+              <input id="link" type="url" placeholder="https://" />
+            </label>
+          </div>
+
+          <div class="block">
+            <h2>Publish to</h2>
+            <div id="destList" class="dest-list"></div>
+            <p id="destEmpty" class="muted hidden">No accounts connected yet. <a href="#accounts" data-goto="accounts">Connect your accounts</a></p>
+          </div>
+
+          <details class="block foldable late" id="ytOptions">
+            <summary><h2>YouTube settings</h2><span class="muted small" id="ytSummary">Public</span></summary>
+            <div class="grid2">
+              <label class="field">
+                <span>Visibility</span>
+                <select id="ytPrivacy">
+                  <option value="public">Public</option>
+                  <option value="unlisted">Unlisted</option>
+                  <option value="private">Private</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Category</span>
+                <select id="ytCategory">
+                  <option value="28">Science &amp; Technology</option>
+                  <option value="27">Education</option>
+                  <option value="24">Entertainment</option>
+                  <option value="22">People &amp; Blogs</option>
+                  <option value="25">News &amp; Politics</option>
+                  <option value="19">Travel &amp; Events</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span>Tags <em class="count">comma separated</em></span>
+              <input id="ytTags" placeholder="space, aliens, unsolved mysteries" />
+            </label>
+            <label class="check"><input type="checkbox" id="ytSynthetic" /> Contains realistic AI-generated or altered visuals</label>
+            <label class="check"><input type="checkbox" id="ytKids" /> Made for kids</label>
+          </details>
+
+          <div class="block late">
+            <h2>When</h2>
+            <div class="seg" id="whenSeg">
+              <button data-when="now" class="active">Now</button>
+              <button data-when="later">Schedule</button>
+            </div>
+            <div id="laterWrap" class="hidden">
+              <input type="datetime-local" id="when" aria-label="Date and time" />
+              <div class="chips" id="quickTimes"></div>
+              <p class="small muted" id="whenInfo"></p>
+            </div>
+          </div>
+
+          <div class="submit-bar late">
+            <p class="error-text" id="composeError" role="alert"></p>
+            <button id="submitBtn" class="btn primary block big">Publish now</button>
           </div>
         </div>
 
-        <div class="card">
-          <h3>Post to</h3>
-          <div id="destList" class="dest-list"></div>
-          <p id="destEmpty" class="muted hidden">No accounts yet. <a href="#accounts" data-goto="accounts">Connect them →</a></p>
-        </div>
-
-        <details class="card" id="ytOptions">
-          <summary>YouTube settings</summary>
-          <div class="grid2">
-            <div class="field">
-              <label for="ytPrivacy">Visibility</label>
-              <select id="ytPrivacy">
-                <option value="public">Public</option>
-                <option value="unlisted">Unlisted</option>
-                <option value="private">Private</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="ytCategory">Category</label>
-              <select id="ytCategory">
-                <option value="28">Science &amp; Technology</option>
-                <option value="27">Education</option>
-                <option value="24">Entertainment</option>
-                <option value="22">People &amp; Blogs</option>
-                <option value="25">News &amp; Politics</option>
-                <option value="19">Travel &amp; Events</option>
-              </select>
-            </div>
+        <aside class="preview-col" aria-label="Preview">
+          <div class="preview-head">
+            <h2>Preview</h2>
+            <div class="ptabs" id="previewTabs" role="tablist"></div>
           </div>
-          <div class="field">
-            <label for="ytTags">Tags (comma separated)</label>
-            <input id="ytTags" placeholder="space, aliens, mystery" />
-          </div>
-          <label class="check"><input type="checkbox" id="ytSynthetic" /> Contains realistic AI-generated or altered content</label>
-          <label class="check"><input type="checkbox" id="ytKids" /> Made for kids</label>
-        </details>
-
-        <div class="card">
-          <h3>When</h3>
-          <div class="seg small" id="whenSeg">
-            <button data-when="now" class="active">Publish now</button>
-            <button data-when="later">Schedule</button>
-          </div>
-          <div id="laterWrap" class="hidden">
-            <input type="datetime-local" id="when" />
-            <div class="chips" id="quickTimes"></div>
-            <p class="muted small" id="whenInfo"></p>
-          </div>
-        </div>
-
-        <button id="submitBtn" class="btn primary block big">🚀 Publish now</button>
-        <p class="error-text center" id="composeError"></p>
+          <div class="stage" id="previewStage"></div>
+          <ul class="checks" id="previewChecks"></ul>
+        </aside>
       </section>
 
-      <!-- Queue -->
+      <!-- ================= Queue ================= -->
       <section id="tab-queue" class="tab hidden">
-        <div class="queue-head">
-          <div class="seg small" id="queueFilter">
-            <button data-f="upcoming" class="active">Upcoming</button>
-            <button data-f="done">Published</button>
-            <button data-f="failed">Problems</button>
-            <button data-f="all">All</button>
-          </div>
-          <button class="icon-btn" id="refreshBtn" title="Refresh">↻</button>
+        <div class="page-head">
+          <h1>Queue</h1>
+          <button class="btn ghost sm" id="refreshBtn">Refresh</button>
         </div>
-        <div id="queueList"></div>
+        <div class="seg filters" id="queueFilter">
+          <button data-f="upcoming" class="active">Upcoming</button>
+          <button data-f="done">Published</button>
+          <button data-f="failed">Needs attention</button>
+          <button data-f="all">All</button>
+        </div>
+        <div id="queueList" class="queue"></div>
       </section>
 
-      <!-- Accounts -->
+      <!-- ================= Accounts ================= -->
       <section id="tab-accounts" class="tab hidden">
-        <div class="card">
-          <h3>Connect</h3>
-          <div class="connect-row">
-            <a class="btn yt" href="/auth/google/start">▶ Connect YouTube</a>
-            <a class="btn meta" href="/auth/meta/start">f Connect Facebook + Instagram</a>
+        <div class="page-head"><h1>Accounts</h1></div>
+        <div class="acct-grid">
+          <div class="panel">
+            <h2>Connected</h2>
+            <div id="accountList"></div>
           </div>
-          <p class="muted small">Instagram must be a Business or Creator account linked to your Facebook Page. It shows up automatically when you connect Facebook.</p>
+          <div class="panel">
+            <h2>Add accounts</h2>
+            <a class="connect" href="/auth/google/start">
+              <span class="pbadge youtube">YT</span>
+              <span><b>YouTube</b><small>Also stores your uploads in Google Drive</small></span>
+            </a>
+            <a class="connect" href="/auth/meta/start">
+              <span class="pbadge facebook">FB</span>
+              <span><b>Facebook and Instagram</b><small>Sign in with Facebook</small></span>
+            </a>
+            <details class="token-box">
+              <summary>Use a Meta access token instead</summary>
+              <p class="small muted">Paste a User or Page token from Graph API Explorer. Your Pages and linked Instagram accounts are added.</p>
+              <textarea id="metaToken" rows="3" placeholder="EAAG…" autocomplete="off" spellcheck="false"></textarea>
+              <button class="btn primary block" id="metaTokenBtn">Connect with token</button>
+            </details>
+          </div>
+          <div class="panel">
+            <h2>Setup</h2>
+            <div id="setupInfo" class="setup"></div>
+          </div>
         </div>
-        <details class="card" id="tokenBox">
-          <summary>Facebook + Instagram with an access token</summary>
-          <p class="muted small">Paste a User or Page token from Meta's <b>Graph API Explorer</b>. Your Pages and linked Instagram accounts are added automatically. Steps are in the README.</p>
-          <textarea id="metaToken" rows="3" placeholder="EAAG…" autocomplete="off" spellcheck="false"></textarea>
-          <button class="btn primary block" id="metaTokenBtn" style="margin-top:10px">Connect with token</button>
-        </details>
-        <div class="card">
-          <h3>Connected</h3>
-          <div id="accountList"></div>
-        </div>
-        <details class="card" id="setupBox">
-          <summary>Setup info</summary>
-          <div id="setupInfo" class="setup"></div>
-        </details>
       </section>
     </main>
+
+    <nav class="bottom-nav" id="bottomNav" aria-label="Main">
+      <button data-tab="compose" class="active">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Compose
+      </button>
+      <button data-tab="queue">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>Queue<span class="count-badge hidden" data-badge></span>
+      </button>
+      <button data-tab="accounts">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20c1.2-3.6 3.9-5.5 7-5.5s5.8 1.9 7 5.5" /></svg>Accounts
+      </button>
+    </nav>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
   <script src="/app.js" type="module"></script>
 </body>
 </html>

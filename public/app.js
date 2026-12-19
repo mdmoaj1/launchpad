@@ -1,27 +1,50 @@
-// LaunchPad dashboard (vanilla JS, no build step)
+// LaunchPad dashboard (no build step)
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const CHUNK = 20 * 1024 * 1024; // 20 MB upload parts
+const CHUNK = 20 * 1024 * 1024;        // R2 parts
+const DRIVE_CHUNK = 16 * 1024 * 1024;  // Drive parts (multiple of 256 KB)
 const US_TZ = 'America/New_York';
-const PLATFORM = { youtube: { label: 'YouTube', letter: '▶' }, facebook: { label: 'Facebook', letter: 'f' }, instagram: { label: 'Instagram', letter: '◎' } };
-const FORMAT_LABEL = { short: 'Short', video: 'Video', reel: 'Reel', post: 'Post' };
+const PLATFORM = {
+  youtube: { name: 'YouTube', short: 'YT' },
+  facebook: { name: 'Facebook', short: 'FB' },
+  instagram: { name: 'Instagram', short: 'IG' },
+};
+// What each platform publishes for each post type (mirrors the server)
+const FORMAT_FOR = {
+  short: { youtube: 'short', facebook: 'reel', instagram: 'reel' },
+  long: { youtube: 'video', facebook: 'video', instagram: 'reel' },
+  post: { facebook: 'post', instagram: 'post' },
+};
+const FORMAT_LABEL = {
+  'youtube:short': 'YouTube Short', 'youtube:video': 'YouTube video',
+  'facebook:reel': 'Facebook Reel', 'facebook:video': 'Facebook video', 'facebook:photo': 'Facebook photo', 'facebook:text': 'Facebook post',
+  'instagram:reel': 'Instagram Reel', 'instagram:photo': 'Instagram post',
+};
+const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const shortLabel = (l) => cap1(String(l || '').replace(/^(YouTube|Facebook|Instagram) /, ''));
+const DEFAULT_CHANNEL = 'A faceless channel about space, aliens, unsolved mysteries and history, made for a US audience.';
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
 
 const state = {
   accounts: [],
   posts: [],
   type: 'short',
   when: 'now',
-  media: null, // { key, kind, url, name }
+  media: null,   // uploaded: { key, kind, size }
+  local: null,   // in-browser preview: { url, kind, w, h, dur, name, size }
   uploading: false,
-  selected: new Set(JSON.parse(localStorageGet('lp.selected') || '[]')),
+  selected: new Set(JSON.parse(store.get('lp.selected') || '[]')),
   filter: 'upcoming',
   storage: 'drive',
+  aiOn: false,
+  previewKey: null,
 };
-
-function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
-function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 
 // ---------------- API ----------------
 async function api(path, opts = {}) {
@@ -43,24 +66,21 @@ function toast(msg, kind = '') {
   toast._t = setTimeout(() => t.classList.add('hidden'), kind === 'bad' ? 7000 : 3500);
 }
 
-// ---------------- Time helpers ----------------
+// ---------------- Time ----------------
 function tzOffsetMs(ts, tz) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    .formatToParts(new Date(ts)).map((p) => [p.type, p.value]));
-  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour % 24, +parts.minute, +parts.second);
-  return asUtc - Math.floor(ts / 1000) * 1000;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date(ts)).map((x) => [x.type, x.value]));
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(ts / 1000) * 1000;
 }
 function zonedToTs(y, mo, d, h, mi, tz) {
-  let guess = Date.UTC(y, mo, d, h, mi);
-  guess -= tzOffsetMs(guess, tz);
+  const guess = Date.UTC(y, mo, d, h, mi) - tzOffsetMs(Date.UTC(y, mo, d, h, mi), tz);
   return Date.UTC(y, mo, d, h, mi) - tzOffsetMs(guess, tz);
 }
 function partsIn(ts, tz) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric' })
-    .formatToParts(new Date(ts)).map((x) => [x.type, +x.value || x.value]));
-  return { y: p.year, mo: p.month - 1, d: p.day, h: p.hour };
+    .formatToParts(new Date(ts)).map((x) => [x.type, x.value]));
+  return { y: +p.year, mo: +p.month - 1, d: +p.day };
 }
-/** Next occurrence of hh:mm US Eastern, `dayOffset` days from today in ET. */
 function nextEt(hour, minute = 0, dayOffset = 0) {
   const n = partsIn(Date.now(), US_TZ);
   let ts = zonedToTs(n.y, n.mo, n.d + dayOffset, hour, minute, US_TZ);
@@ -70,22 +90,21 @@ function nextEt(hour, minute = 0, dayOffset = 0) {
 const fmtLocal = (ts) => new Date(ts).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 const fmtEt = (ts) => new Date(ts).toLocaleString('en-US', { timeZone: US_TZ, weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' ET';
 const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtSize = (b) => (b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(1) + ' MB');
+const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 function toInputValue(ts) {
-  const d = new Date(ts);
-  const pad = (n) => String(n).padStart(2, '0');
+  const d = new Date(ts); const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 function dayLabel(ts) {
-  const d = new Date(ts); const today = new Date();
-  const diff = Math.round((new Date(d.toDateString()) - new Date(today.toDateString())) / 86400000);
+  const diff = Math.round((new Date(new Date(ts).toDateString()) - new Date(new Date().toDateString())) / 86400000);
   if (diff === 0) return 'Today';
   if (diff === 1) return 'Tomorrow';
   if (diff === -1) return 'Yesterday';
-  return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' });
+  return new Date(ts).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
 }
-const fmtSize = (b) => (b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(1) + ' MB');
 
-// ---------------- Auth ----------------
+// ---------------- Auth / tabs ----------------
 function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); $('#password').focus(); }
 function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); }
 
@@ -100,46 +119,47 @@ $('#loginForm').addEventListener('submit', async (e) => {
 });
 $('#logoutBtn').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
-// ---------------- Tabs ----------------
 function setTab(name) {
-  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  $$('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== `tab-${name}`));
   if (location.hash !== `#${name}`) history.replaceState(null, '', `${location.pathname}${location.search}#${name}`);
   if (name === 'queue') loadPosts();
   if (name === 'accounts') { loadAccounts(); loadSetup(); }
   window.scrollTo({ top: 0 });
 }
-$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
-document.addEventListener('click', (e) => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); setTab(a.dataset.goto); } });
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-tab]');
+  if (t && (t.closest('#nav') || t.closest('#bottomNav'))) return setTab(t.dataset.tab);
+  const g = e.target.closest('[data-goto]');
+  if (g) { e.preventDefault(); setTab(g.dataset.goto); }
+});
 
-// ---------------- Compose: type ----------------
+// ---------------- Format ----------------
 const ACCEPT = { short: 'video/*', long: 'video/*', post: 'image/*,video/*' };
-const HINT = { short: 'Vertical 9:16 MP4, up to 3 min for Shorts', long: 'Any MP4 / MOV video', post: 'JPEG / PNG image (or leave empty for a text post on Facebook)' };
+const HINT = { short: 'MP4 or MOV, vertical 9:16', long: 'MP4 or MOV, horizontal 16:9', post: 'JPEG or PNG photo, or leave empty for a Facebook text post' };
 
 function setType(type) {
   state.type = type;
-  $$('#typeSeg button').forEach((b) => b.classList.toggle('active', b.dataset.type === type));
+  $$('#typeSeg button').forEach((b) => { b.classList.toggle('active', b.dataset.type === type); b.setAttribute('aria-checked', b.dataset.type === type); });
   $('#fileInput').accept = ACCEPT[type];
   $('#dropHint').textContent = HINT[type];
   $('#linkWrap').classList.toggle('hidden', type !== 'post');
-  if (state.media && type !== 'post' && state.media.kind !== 'video') clearMedia();
+  if (state.local && type !== 'post' && state.local.kind !== 'video') clearMedia();
   renderDestinations();
 }
 $('#typeSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setType(b.dataset.type); });
 
-// ---------------- Compose: counters ----------------
+// ---------------- Text fields ----------------
+const hashtagCount = (s) => (s.match(/#[\p{L}\p{N}_]+/gu) || []).length;
 function updateCounts() {
-  const t = $('#title').value.length; const c = $('#caption').value.length;
-  $('#titleCount').textContent = `${t}/100`;
-  $('#captionCount').textContent = `${c}/2200`;
+  const t = $('#title').value.length, c = $('#caption').value.length;
+  $('#titleCount').textContent = `${t} / 100`;
+  $('#captionCount').textContent = `${c.toLocaleString()} / 2,200`;
   $('#captionCount').classList.toggle('over', c > 2200);
-  const tags = ($('#caption').value.match(/#[\p{L}\p{N}_]+/gu) || []).length;
-  $('#hashtagInfo').textContent = tags ? `${tags} hashtag${tags > 1 ? 's' : ''}${tags > 30 ? ' (Instagram allows max 30)' : ''}` : '';
 }
-$('#title').addEventListener('input', updateCounts);
-$('#caption').addEventListener('input', updateCounts);
+['#title', '#caption', '#link'].forEach((s) => $(s).addEventListener('input', () => { updateCounts(); renderPreview(); }));
 
-// ---------------- Compose: upload ----------------
+// ---------------- Upload ----------------
 const drop = $('#drop');
 ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
@@ -158,22 +178,6 @@ async function toJpeg(file) {
   return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
 }
 
-function uploadPart(url, blob, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('PUT', url);
-    xhr.upload.onprogress = (e) => onProgress(e.loaded);
-    xhr.onload = () => {
-      let data = {}; try { data = JSON.parse(xhr.responseText); } catch {}
-      xhr.status < 300 ? resolve(data) : reject(new Error(data.error || `Upload failed (${xhr.status})`));
-    };
-    xhr.onerror = () => reject(new Error('Network error during upload'));
-    xhr.send(blob);
-  });
-}
-
-const DRIVE_CHUNK = 16 * 1024 * 1024; // must be a multiple of 256 KB
-
 function xhrPut(url, blob, headers, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -186,7 +190,6 @@ function xhrPut(url, blob, headers, onProgress) {
   });
 }
 
-/** Upload straight from the browser to the owner's Google Drive (resumable, chunked). */
 async function uploadToDrive(file, progress) {
   const s = await api('/api/media/drive-start', { method: 'POST', body: { contentType: file.type, size: file.size } });
   const init = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size', {
@@ -199,32 +202,20 @@ async function uploadToDrive(file, progress) {
     },
     body: JSON.stringify({ name: file.name, mimeType: file.type, parents: [s.folderId] }),
   });
-  if (!init.ok) {
-    const e = await init.json().catch(() => ({}));
-    throw new Error('Google Drive: ' + (e.error?.message || init.statusText));
-  }
+  if (!init.ok) { const e = await init.json().catch(() => ({})); throw new Error('Google Drive: ' + (e.error?.message || init.statusText)); }
   const session = init.headers.get('location');
   if (!session) throw new Error('Google Drive did not start the upload');
 
   let offset = 0, fileId = null, fails = 0;
   while (fileId === null) {
     const end = Math.min(file.size, offset + DRIVE_CHUNK);
-    const chunk = file.slice(offset, end);
-    let xhr;
-    try {
-      xhr = await xhrPut(session, chunk, { 'content-range': `bytes ${offset}-${end - 1}/${file.size}` }, (n) => progress(offset + n));
-    } catch (e) { xhr = null; }
-
-    if (xhr && (xhr.status === 200 || xhr.status === 201)) {
-      fileId = JSON.parse(xhr.responseText).id;
-    } else if (xhr && xhr.status === 308) {
-      const r = xhr.getResponseHeader('range');
-      offset = r ? Number(r.split('-')[1]) + 1 : end;
-      fails = 0;
-    } else {
+    let xhr = null;
+    try { xhr = await xhrPut(session, file.slice(offset, end), { 'content-range': `bytes ${offset}-${end - 1}/${file.size}` }, (n) => progress(offset + n)); } catch {}
+    if (xhr && (xhr.status === 200 || xhr.status === 201)) fileId = JSON.parse(xhr.responseText).id;
+    else if (xhr && xhr.status === 308) { const r = xhr.getResponseHeader('range'); offset = r ? Number(r.split('-')[1]) + 1 : end; fails = 0; }
+    else {
       if (++fails > 4) throw new Error(`Upload to Google Drive failed${xhr ? ` (${xhr.status})` : ''}`);
       await new Promise((r) => setTimeout(r, 1500 * fails));
-      // Ask Drive how much it already has, then continue from there
       try {
         const q = await xhrPut(session, null, { 'content-range': `bytes */${file.size}` });
         if (q.status === 200 || q.status === 201) fileId = JSON.parse(q.responseText).id;
@@ -235,21 +226,20 @@ async function uploadToDrive(file, progress) {
   return api('/api/media/drive-complete', { method: 'POST', body: { accountId: s.accountId, fileId, filename: file.name, contentType: file.type } });
 }
 
-/** Upload through the Worker into Cloudflare R2 (only if R2 is set up). */
 async function uploadToR2(file, progress) {
   const created = await api('/api/media/create', { method: 'POST', body: { filename: file.name, contentType: file.type, size: file.size } });
   try {
     const parts = [];
-    const total = Math.max(1, Math.ceil(file.size / CHUNK));
     let done = 0;
-    for (let i = 0; i < total; i++) {
+    for (let i = 0; i < Math.max(1, Math.ceil(file.size / CHUNK)); i++) {
       const blob = file.slice(i * CHUNK, Math.min(file.size, (i + 1) * CHUNK));
       const url = `/api/media/part?key=${encodeURIComponent(created.key)}&uploadId=${encodeURIComponent(created.uploadId)}&part=${i + 1}`;
-      let res, tries = 0;
+      let xhr, tries = 0;
       while (true) {
-        try { res = await uploadPart(url, blob, (loaded) => progress(done + loaded)); break; }
+        try { xhr = await xhrPut(url, blob, {}, (n) => progress(done + n)); if (xhr.status < 300) break; throw new Error(`Upload failed (${xhr.status})`); }
         catch (e) { if (++tries >= 3) throw e; await new Promise((r) => setTimeout(r, 1500 * tries)); }
       }
+      const res = JSON.parse(xhr.responseText);
       done += blob.size;
       parts.push({ partNumber: res.partNumber, etag: res.etag });
     }
@@ -260,122 +250,298 @@ async function uploadToR2(file, progress) {
   }
 }
 
+function readDimensions(file, url) {
+  return new Promise((resolve) => {
+    if (file.type.startsWith('video/')) {
+      const v = document.createElement('video');
+      v.preload = 'metadata'; v.muted = true;
+      v.onloadedmetadata = () => resolve({ w: v.videoWidth, h: v.videoHeight, dur: v.duration });
+      v.onerror = () => resolve({});
+      v.src = url;
+    } else {
+      const i = new Image();
+      i.onload = () => resolve({ w: i.naturalWidth, h: i.naturalHeight });
+      i.onerror = () => resolve({});
+      i.src = url;
+    }
+  });
+}
+
 async function handleFile(file) {
   if (state.uploading) return toast('Wait for the current upload to finish');
   if (!/^(video|image)\//.test(file.type)) return toast('Choose a video or image file', 'bad');
   if (state.type !== 'post' && !file.type.startsWith('video/')) return toast('Shorts and long videos need a video file', 'bad');
   if (state.storage === 'drive' && !state.accounts.some((a) => a.platform === 'youtube')) {
-    toast('Connect YouTube (your Google account) first. Uploads are stored in your Google Drive.', 'bad');
+    toast('Connect YouTube first. Your uploads are stored in its Google Drive.', 'bad');
     return setTab('accounts');
   }
-
   if (file.type.startsWith('image/')) {
-    try { file = await toJpeg(file); } catch { return toast('Could not read that image', 'bad'); }
+    try { file = await toJpeg(file); } catch { return toast('That image could not be read', 'bad'); }
   }
 
   clearMedia(true);
-  showPreview(file);
-  state.uploading = true;
-  const bar = $('#progressBar'); const txt = $('#progressText');
-  $('#progress').classList.remove('hidden');
-  bar.style.width = '0%'; txt.textContent = 'Starting upload…';
-  updateSubmit();
+  const url = URL.createObjectURL(file);
+  const kind = file.type.startsWith('video/') ? 'video' : 'image';
+  state.local = { url, kind, name: file.name, size: file.size, ...(await readDimensions(file, url)) };
+  renderFileRow();
+  renderDestinations();
 
+  state.uploading = true;
+  const bar = $('#progressBar'), txt = $('#progressText');
+  $('#progress').classList.remove('hidden');
+  bar.style.width = '0%'; txt.textContent = 'Starting upload';
+  updateSubmit();
   const progress = (sent) => {
     const pct = Math.min(100, (sent / file.size) * 100);
     bar.style.width = pct + '%';
-    txt.textContent = `Uploading ${pct.toFixed(0)}% · ${fmtSize(sent)} / ${fmtSize(file.size)}`;
+    txt.textContent = `Uploading ${pct.toFixed(0)}%, ${fmtSize(sent)} of ${fmtSize(file.size)}`;
   };
-
   try {
     const fin = state.storage === 'r2' ? await uploadToR2(file, progress) : await uploadToDrive(file, progress);
-    state.media = { key: fin.key, kind: fin.kind, url: fin.url, name: file.name, size: fin.size };
-    bar.style.width = '100%'; txt.textContent = `✓ Uploaded · ${fmtSize(fin.size)}`;
-    setTimeout(() => $('#progress').classList.add('hidden'), 1500);
+    state.media = { key: fin.key, kind: fin.kind, size: fin.size };
+    bar.style.width = '100%';
+    txt.textContent = 'Uploaded';
+    setTimeout(() => { $('#progress').classList.add('hidden'); txt.textContent = ''; }, 1500);
   } catch (e) {
     clearMedia();
     toast(e.message, 'bad');
   } finally {
     state.uploading = false;
+    renderFileRow();
     renderDestinations();
   }
 }
 
-function showPreview(file) {
-  const url = URL.createObjectURL(file);
-  const isVideo = file.type.startsWith('video/');
-  const el = $('#dropPreview');
-  el.innerHTML = `${isVideo ? `<video src="${url}" controls playsinline muted></video>` : `<img src="${url}" alt="">`}
-    <button type="button" class="btn sm remove">✕ Remove</button>
-    <span class="meta">${esc(file.name)} · ${fmtSize(file.size)}</span>`;
+function renderFileRow() {
+  const l = state.local, el = $('#dropFile');
+  if (!l) { el.classList.add('hidden'); $('#dropEmpty').classList.remove('hidden'); return; }
+  const dims = l.w ? `${l.w}×${l.h}` : '';
+  const shape = l.w ? (l.h > l.w ? 'vertical' : l.w > l.h ? 'horizontal' : 'square') : '';
+  const bits = [fmtSize(l.size), dims, shape, l.dur ? fmtDur(l.dur) : ''].filter(Boolean).join(', ');
+  el.innerHTML = `
+    <span class="thumb">${l.kind === 'video' ? `<video src="${l.url}#t=0.5" muted playsinline preload="metadata"></video>` : `<img src="${l.url}" alt="">`}</span>
+    <span class="meta"><b>${esc(l.name)}</b><span>${state.uploading ? 'Uploading' : state.media ? 'Ready' : ''}${state.uploading || state.media ? ', ' : ''}${esc(bits)}</span></span>
+    <button type="button" class="btn ghost sm" data-remove ${state.uploading ? 'disabled' : ''}>Remove</button>`;
   el.classList.remove('hidden');
   $('#dropEmpty').classList.add('hidden');
-  $('.remove', el).addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (!state.uploading) clearMedia(); });
-  if (isVideo) {
-    const v = $('video', el);
-    v.addEventListener('loadedmetadata', () => {
-      const vertical = v.videoHeight > v.videoWidth;
-      const secs = Math.round(v.duration);
-      const meta = $('.meta', el);
-      meta.textContent += ` · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · ${vertical ? 'vertical' : 'horizontal'}`;
-      if (state.type === 'short' && (!vertical || secs > 180)) toast(`Heads up: Shorts should be vertical and 3 min or less (this one is ${vertical ? '' : 'horizontal, '}${secs}s).`);
-    });
-  }
+  $('[data-remove]', el).addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); clearMedia(); });
 }
 
 function clearMedia(keepUi = false) {
+  if (state.local?.url) URL.revokeObjectURL(state.local.url);
   state.media = null;
-  if (!keepUi) {
-    $('#dropPreview').innerHTML = '';
-    $('#dropPreview').classList.add('hidden');
-    $('#dropEmpty').classList.remove('hidden');
-    $('#progress').classList.add('hidden');
-  }
+  state.local = null;
+  if (!keepUi) { $('#progress').classList.add('hidden'); $('#progressText').textContent = ''; }
+  renderFileRow();
   renderDestinations();
 }
 
-// ---------------- Compose: destinations ----------------
-function compatible(acc) {
-  if (state.type === 'post') {
-    if (acc.platform === 'youtube') return [false, 'YouTube needs a video'];
-    if (acc.platform === 'instagram' && !state.media) return [false, 'Needs an image'];
-    return [true, acc.platform === 'facebook' ? (state.media ? (state.media.kind === 'video' ? 'Video post' : 'Photo post') : 'Text post') : state.media?.kind === 'video' ? 'Reel' : 'Photo post'];
-  }
-  const fmt = { short: { youtube: 'Short', facebook: 'Reel', instagram: 'Reel' }, long: { youtube: 'Video', facebook: 'Video', instagram: 'Reel' } }[state.type];
-  return [true, fmt[acc.platform]];
+// ---------------- Destinations ----------------
+function formatFor(acc) {
+  const base = FORMAT_FOR[state.type][acc.platform];
+  if (!base) return null;
+  if (base !== 'post') return base;
+  const k = state.local?.kind;
+  if (acc.platform === 'facebook') return k === 'video' ? 'video' : k === 'image' ? 'photo' : 'text';
+  return k === 'video' ? 'reel' : 'photo';
 }
-
+function compatible(acc) {
+  if (!formatFor(acc)) return [false, 'Needs a video'];
+  if (state.type === 'post' && acc.platform === 'instagram' && !state.local) return [false, 'Needs a photo'];
+  return [true, FORMAT_LABEL[`${acc.platform}:${formatFor(acc)}`]];
+}
 function avatar(acc) {
   const img = acc.avatar || acc.account_avatar;
-  return `<span class="avatar" style="${img ? `background-image:url('${esc(img)}')` : ''}"><span class="pf ${acc.platform}">${PLATFORM[acc.platform].letter}</span></span>`;
+  return `<span class="avatar" style="${img ? `background-image:url('${esc(img)}')` : ''}"><span class="pbadge ${acc.platform}">${PLATFORM[acc.platform].short}</span></span>`;
 }
 
 function renderDestinations() {
-  const list = $('#destList');
   $('#destEmpty').classList.toggle('hidden', state.accounts.length > 0);
-  list.innerHTML = state.accounts.map((a) => {
+  $('#destList').innerHTML = state.accounts.map((a) => {
     const [ok, note] = compatible(a);
     const on = ok && state.selected.has(a.id);
-    return `<div class="dest ${on ? 'on' : ''} ${ok ? '' : 'disabled'}" data-id="${esc(a.id)}">
+    return `<div class="dest ${on ? 'on' : ''} ${ok ? '' : 'disabled'}" data-id="${esc(a.id)}" role="switch" aria-checked="${on}" tabindex="${ok ? 0 : -1}">
       ${avatar(a)}
-      <div><div>${esc(a.name)}</div><div class="sub">${PLATFORM[a.platform].label} · ${esc(note)}</div></div>
-      <span class="tick">${on ? '✓' : ''}</span></div>`;
+      <span class="who"><b>${esc(a.name)}</b><span>${esc(ok ? `As ${note}` : note)}</span></span>
+      <span class="toggle"></span></div>`;
   }).join('');
-  const ytOn = state.accounts.some((a) => a.platform === 'youtube' && state.selected.has(a.id) && compatible(a)[0]);
-  $('#titleWrap').classList.toggle('hidden', !ytOn && state.type === 'post');
+  const ytOn = selectedTargets().some((t) => t.platform === 'youtube');
   $('#ytOptions').classList.toggle('hidden', !ytOn);
+  $('#titleWrap').classList.toggle('hidden', state.type === 'post' && !selectedTargets().some((t) => t.format === 'video'));
+  renderPreview();
   updateSubmit();
 }
-$('#destList').addEventListener('click', (e) => {
-  const d = e.target.closest('.dest');
-  if (!d || d.classList.contains('disabled')) return;
-  const id = d.dataset.id;
+function toggleDest(id) {
   state.selected.has(id) ? state.selected.delete(id) : state.selected.add(id);
-  localStorageSet('lp.selected', JSON.stringify([...state.selected]));
+  store.set('lp.selected', JSON.stringify([...state.selected]));
   renderDestinations();
-});
+}
+$('#destList').addEventListener('click', (e) => { const d = e.target.closest('.dest'); if (d && !d.classList.contains('disabled')) toggleDest(d.dataset.id); });
+$('#destList').addEventListener('keydown', (e) => { const d = e.target.closest('.dest'); if (d && (e.key === ' ' || e.key === 'Enter') && !d.classList.contains('disabled')) { e.preventDefault(); toggleDest(d.dataset.id); } });
 
-// ---------------- Compose: when ----------------
+function selectedTargets() {
+  return state.accounts
+    .filter((a) => state.selected.has(a.id) && compatible(a)[0])
+    .map((a) => ({ acc: a, platform: a.platform, format: formatFor(a), key: `${a.id}`, label: FORMAT_LABEL[`${a.platform}:${formatFor(a)}`] }));
+}
+
+// ---------------- Preview ----------------
+const ICON = {
+  heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
+  comment: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12z"/></svg>',
+  share: '<svg viewBox="0 0 24 24"><path d="M14 5l6 6-6 6M20 11H9a5 5 0 0 0-5 5v2"/></svg>',
+  send: '<svg viewBox="0 0 24 24"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/></svg>',
+  save: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',
+};
+
+function previewTargets() {
+  const sel = selectedTargets();
+  if (sel.length) return sel;
+  // Nothing picked yet: show what each platform would get
+  return Object.keys(FORMAT_FOR[state.type]).map((p) => {
+    const acc = { id: `demo:${p}`, platform: p, name: p === 'instagram' ? 'your_account' : 'Your channel' };
+    const f = formatFor(acc);
+    return { acc, platform: p, format: f, key: acc.id, label: FORMAT_LABEL[`${p}:${f}`], demo: true };
+  }).filter((t) => !(t.platform === 'instagram' && t.format === 'photo' && !state.local));
+}
+
+function mediaTag(fit = 'cover') {
+  const l = state.local;
+  if (!l) return `<div class="nomedia">${state.type === 'post' ? 'No photo' : 'Your video'}</div>`;
+  return l.kind === 'video'
+    ? `<video src="${l.url}" muted playsinline autoplay loop style="object-fit:${fit}"></video>`
+    : `<img src="${l.url}" alt="" style="object-fit:${fit}">`;
+}
+const titleText = () => $('#title').value.trim() || $('#caption').value.trim().split('\n')[0] || 'Your title';
+const captionText = () => $('#caption').value.trim();
+function cut(s, n) { return s.length > n ? esc(s.slice(0, n).trimEnd()) + '… ' : esc(s); }
+const avStyle = (acc) => (acc.avatar ? `style="background-image:url('${esc(acc.avatar)}')"` : '');
+
+function renderTarget(t) {
+  const name = esc(t.acc.name);
+  const cap = captionText();
+  const l = state.local;
+  const dur = l?.dur ? `<span class="dur">${fmtDur(l.dur)}</span>` : '';
+
+  if (t.format === 'short' || t.format === 'reel') {
+    const ytTitle = t.platform === 'youtube';
+    const top = { youtube: '<span>Shorts</span>', facebook: '<span>Reels</span>', instagram: '<span>Reels</span>' }[t.platform];
+    const rail = t.platform === 'instagram' ? [ICON.heart, ICON.comment, ICON.send] : [ICON.heart, ICON.comment, ICON.share];
+    const acct = t.platform === 'youtube'
+      ? `<span class="av" ${avStyle(t.acc)}></span>@${name.replace(/\s+/g, '').toLowerCase()} <span class="sub">Subscribe</span>`
+      : `<span class="av" ${avStyle(t.acc)}></span>${name} <span class="follow">Follow</span>`;
+    const text = ytTitle
+      ? `<div class="cap l2 ttl">${esc(titleText())}</div>`
+      : `<div class="cap ${t.platform === 'instagram' ? 'l1' : 'l2'}">${cap ? cut(cap, t.platform === 'instagram' ? 60 : 110) : ''}${cap.length > (t.platform === 'instagram' ? 60 : 110) ? '<span class="more">more</span>' : ''}</div>`;
+    return `<div class="phone">${mediaTag()}<div class="shade"></div><div class="ui-top">${top}</div>
+      <div class="rail">${rail.join('')}</div><div class="bottom"><div class="acct">${acct}</div>${text}</div></div>`;
+  }
+
+  if (t.platform === 'youtube') {
+    return `<div class="yt-tile"><div class="media">${mediaTag()}${dur}</div>
+      <div class="row"><span class="av" ${avStyle(t.acc)}></span><div><b>${esc(titleText())}</b><small>${name}, just now</small></div></div></div>`;
+  }
+
+  if (t.platform === 'instagram') {
+    const r = l?.w && l?.h ? Math.min(1.91, Math.max(0.8, l.w / l.h)) : 1;
+    return `<div class="card"><div class="hd"><span class="av" ${avStyle(t.acc)}></span><b>${name.replace(/^@/, '')}</b></div>
+      <div class="media" style="aspect-ratio:${r}">${mediaTag()}</div>
+      <div class="ig-ft">${ICON.heart}${ICON.comment}${ICON.send}<span style="margin-left:auto">${ICON.save}</span></div>
+      <div class="ig-cap"><div class="cap"><b>${name.replace(/^@/, '')}</b> ${cap ? cut(cap, 90) : ''}${cap.length > 90 ? '<span class="muted">more</span>' : ''}</div></div></div>`;
+  }
+
+  // Facebook feed post: photo, video or text
+  const r = l?.w && l?.h ? Math.min(1.91, Math.max(0.8, l.w / l.h)) : 16 / 9;
+  const titleLine = t.format === 'video' && $('#title').value.trim() ? `<b>${esc($('#title').value.trim())}</b>\n` : '';
+  const short = !l && cap.length < 90;
+  const link = t.format === 'text' && $('#link').value.trim() ? `\n<span class="more">${esc($('#link').value.trim())}</span>` : '';
+  return `<div class="card"><div class="hd"><span class="av" ${avStyle(t.acc)}></span><div><b>${name}</b><small>Just now</small></div></div>
+    <div class="txt ${short ? 'big' : ''}">${titleLine}${cap ? cut(cap, 180) : '<span class="more">No caption</span>'}${cap.length > 180 ? '<span class="more">See more</span>' : ''}${link}</div>
+    ${l ? `<div class="media" style="aspect-ratio:${r}">${mediaTag()}${t.format === 'video' ? dur : ''}</div>` : ''}
+    <div class="ft"><span>Like</span><span>Comment</span><span>Share</span></div></div>`;
+}
+
+function checksFor(t) {
+  const out = [];
+  const l = state.local;
+  const cap = captionText();
+  const vertical = l?.w && l.h > l.w;
+  const horizontal = l?.w && l.w > l.h;
+  const tags = hashtagCount(cap);
+  const add = (lvl, txt) => out.push([lvl, txt]);
+
+  if (state.type !== 'post' && !l) add('bad', 'Add a video.');
+  if (state.type !== 'post' && l && !state.media && !state.uploading) add('bad', 'The upload did not finish. Choose the file again.');
+
+  if (t.platform === 'youtube') {
+    const ttl = $('#title').value.trim();
+    if (!ttl) add('warn', 'No title yet: the first line of the caption will be used.');
+    if (t.format === 'short') {
+      if (horizontal) add('warn', 'This video is horizontal, so YouTube will show it as a regular video, not a Short.');
+      if (l?.dur > 180) add('warn', `It runs ${fmtDur(l.dur)}. Shorts must be 3 minutes or less.`);
+      add('info', '#Shorts is added to the title if there is room.');
+    } else if (vertical) add('info', 'Vertical video: on desktop it shows with side bars.');
+    if (cap.length > 5000) add('bad', 'YouTube descriptions are limited to 5,000 characters.');
+    if ($('#ytPrivacy').value === 'public') add('info', 'Until your Google project passes the YouTube API audit, uploads stay private.');
+  }
+
+  if (t.platform === 'facebook') {
+    if (t.format === 'reel') {
+      if (l?.dur && (l.dur < 3 || l.dur > 90)) add('warn', `It runs ${fmtDur(l.dur)}. Facebook Reels posted this way must be 3 to 90 seconds.`);
+      if (horizontal) add('warn', 'Reels should be vertical 9:16. This one will be cropped.');
+    }
+    if (t.format === 'text' && !cap && !$('#link').value.trim()) add('bad', 'A text post needs a caption or a link.');
+    if (t.format !== 'reel' && cap.length > 180) add('info', 'People see the first 3 lines, then "See more".');
+  }
+
+  if (t.platform === 'instagram') {
+    if (t.format === 'reel') {
+      if (l?.dur && l.dur < 3) add('bad', 'Instagram Reels must be at least 3 seconds.');
+      if (l?.dur > 900) add('bad', 'Instagram Reels must be 15 minutes or less.');
+      if (horizontal) add('warn', 'Instagram crops horizontal Reels to 9:16 in the Reels tab.');
+    }
+    if (t.format === 'photo' && l?.w) {
+      const r = l.w / l.h;
+      if (r < 0.8 || r > 1.91) add('bad', `Instagram only accepts photos between 4:5 portrait and 1.91:1 landscape. This one is ${r.toFixed(2)}:1, so crop it first.`);
+    }
+    if (cap.length > 2200) add('bad', 'Instagram captions are limited to 2,200 characters.');
+    if (tags > 30) add('bad', `${tags} hashtags. Instagram allows 30.`);
+    if (cap.length > 125) add('info', 'Only the first line or so shows before "more".');
+  }
+
+  if (!out.some(([lvl]) => lvl === 'bad' || lvl === 'warn')) out.unshift(['ok', `Ready for ${t.label}.`]);
+  return out;
+}
+
+function renderPreview() {
+  const targets = previewTargets();
+  if (!targets.find((t) => t.key === state.previewKey)) state.previewKey = targets[0]?.key || null;
+  $('#previewTabs').innerHTML = targets.map((t) => {
+    const warn = checksFor(t).some(([lvl]) => lvl === 'bad' || lvl === 'warn');
+    return `<button class="ptab ${t.key === state.previewKey ? 'active' : ''}" data-k="${esc(t.key)}" role="tab" aria-selected="${t.key === state.previewKey}">
+      <span class="pbadge ${t.platform}">${PLATFORM[t.platform].short}</span>${esc(shortLabel(t.label))}${warn ? '<span class="warn-dot" title="Has warnings"></span>' : ''}</button>`;
+  }).join('');
+  const t = targets.find((x) => x.key === state.previewKey);
+  if (!t) {
+    $('#previewStage').innerHTML = '<p class="empty-state">Pick where to publish to see how it will look.</p>';
+    $('#previewChecks').innerHTML = '';
+    return;
+  }
+  $('#previewStage').innerHTML = renderTarget(t);
+  const checks = checksFor(t);
+  if (t.demo) checks.push(['info', 'Example only. Connect and pick an account to preview it with your name.']);
+  $('#previewChecks').innerHTML = checks.map(([lvl, txt]) => `<li class="${lvl}">${esc(txt)}</li>`).join('');
+}
+$('#previewTabs').addEventListener('click', (e) => { const b = e.target.closest('.ptab'); if (b) { state.previewKey = b.dataset.k; renderPreview(); } });
+
+// ---------------- YouTube settings ----------------
+function ytSummary() {
+  const p = $('#ytPrivacy');
+  $('#ytSummary').textContent = `${p.options[p.selectedIndex].text}, ${$('#ytCategory').options[$('#ytCategory').selectedIndex].text}`;
+}
+['#ytPrivacy', '#ytCategory'].forEach((s) => $(s).addEventListener('change', () => { ytSummary(); renderPreview(); }));
+
+// ---------------- When ----------------
 function setWhen(w) {
   state.when = w;
   $$('#whenSeg button').forEach((b) => b.classList.toggle('active', b.dataset.when === w));
@@ -386,44 +552,31 @@ function setWhen(w) {
 }
 $('#whenSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setWhen(b.dataset.when); });
 $('#when').addEventListener('input', () => { updateWhenInfo(); updateSubmit(); });
-
 function quickTimes() {
-  const opts = [
-    ['In 1 hour', Date.now() + 3600_000],
-    ['Next 7 PM ET', nextEt(19)],
-    ['Next 9 PM ET', nextEt(21)],
-    ['Tomorrow 12 PM ET', nextEt(12, 0, 1)],
-    ['Tomorrow 7 PM ET', nextEt(19, 0, 1)],
-  ];
+  const opts = [['In 1 hour', Date.now() + 3600_000], ['7 PM ET', nextEt(19)], ['9 PM ET', nextEt(21)], ['Tomorrow 12 PM ET', nextEt(12, 0, 1)], ['Tomorrow 7 PM ET', nextEt(19, 0, 1)]];
   $('#quickTimes').innerHTML = opts.map(([l, ts]) => `<button type="button" class="chip" data-ts="${ts}">${l}</button>`).join('');
 }
-$('#quickTimes').addEventListener('click', (e) => {
-  const c = e.target.closest('.chip'); if (!c) return;
-  $('#when').value = toInputValue(+c.dataset.ts);
-  updateWhenInfo(); updateSubmit();
-});
-function scheduledTs() { const v = $('#when').value; return v ? new Date(v).getTime() : NaN; }
+$('#quickTimes').addEventListener('click', (e) => { const c = e.target.closest('.chip'); if (!c) return; $('#when').value = toInputValue(+c.dataset.ts); updateWhenInfo(); updateSubmit(); });
+const scheduledTs = () => { const v = $('#when').value; return v ? new Date(v).getTime() : NaN; };
 function updateWhenInfo() {
   const ts = scheduledTs();
-  $('#whenInfo').textContent = Number.isFinite(ts) ? `Your time: ${fmtLocal(ts)}  ·  US Eastern: ${fmtEt(ts)}${ts < Date.now() ? '  ·  ⚠ in the past, it will post right away' : ''}` : '';
+  $('#whenInfo').textContent = Number.isFinite(ts) ? `${fmtLocal(ts)} your time, ${fmtEt(ts)} in New York.${ts < Date.now() ? ' This is in the past, so it posts right away.' : ''}` : '';
 }
 
-// ---------------- Compose: submit ----------------
-function selectedTargets() { return state.accounts.filter((a) => state.selected.has(a.id) && compatible(a)[0]); }
+// ---------------- Submit ----------------
 function updateSubmit() {
   const btn = $('#submitBtn');
   const n = selectedTargets().length;
   const ts = scheduledTs();
-  btn.disabled = state.uploading || n === 0 || (state.type !== 'post' && !state.media);
-  if (state.uploading) btn.textContent = '⏳ Uploading…';
-  else if (state.when === 'later' && Number.isFinite(ts)) btn.textContent = `🗓️ Schedule for ${fmtLocal(ts)}`;
-  else btn.textContent = `🚀 Publish now${n ? ` to ${n} account${n > 1 ? 's' : ''}` : ''}`;
+  btn.disabled = state.uploading || n === 0 || (state.type !== 'post' && !state.media) || (state.type === 'post' && state.local && !state.media);
+  if (state.uploading) btn.textContent = 'Uploading…';
+  else if (state.when === 'later' && Number.isFinite(ts)) btn.textContent = `Schedule for ${fmtLocal(ts)}`;
+  else btn.textContent = n ? `Publish now to ${n} account${n > 1 ? 's' : ''}` : 'Publish now';
 }
 
 $('#submitBtn').addEventListener('click', async () => {
   $('#composeError').textContent = '';
-  const targets = selectedTargets();
-  if (state.when === 'later' && !Number.isFinite(scheduledTs())) return ($('#composeError').textContent = 'Pick a date and time');
+  if (state.when === 'later' && !Number.isFinite(scheduledTs())) return ($('#composeError').textContent = 'Pick a date and time.');
   const body = {
     type: state.type,
     title: $('#title').value.trim(),
@@ -431,35 +584,96 @@ $('#submitBtn').addEventListener('click', async () => {
     link: state.type === 'post' ? $('#link').value.trim() : '',
     mediaKey: state.media?.key || null,
     scheduledAt: state.when === 'later' ? scheduledTs() : null,
-    accounts: targets.map((a) => a.id),
+    accounts: selectedTargets().map((t) => t.acc.id),
     youtube: {
-      privacy: $('#ytPrivacy').value,
-      categoryId: $('#ytCategory').value,
-      tags: $('#ytTags').value,
-      synthetic: $('#ytSynthetic').checked,
-      madeForKids: $('#ytKids').checked,
+      privacy: $('#ytPrivacy').value, categoryId: $('#ytCategory').value, tags: $('#ytTags').value,
+      synthetic: $('#ytSynthetic').checked, madeForKids: $('#ytKids').checked,
     },
   };
   const btn = $('#submitBtn');
   btn.disabled = true;
   try {
     await api('/api/posts', { method: 'POST', body });
-    toast(state.when === 'later' ? `Scheduled for ${fmtLocal(body.scheduledAt)} ✓` : 'Queued! It goes out within about a minute ✓', 'good');
+    toast(state.when === 'later' ? `Scheduled for ${fmtLocal(body.scheduledAt)}` : 'Publishing. It goes out within a minute.');
     resetComposer();
     setTab('queue');
-  } catch (e) {
-    $('#composeError').textContent = e.message;
-  } finally { updateSubmit(); }
+  } catch (e) { $('#composeError').textContent = e.message; }
+  finally { updateSubmit(); }
 });
 
 function resetComposer() {
-  $('#title').value = ''; $('#caption').value = ''; $('#link').value = ''; $('#ytTags').value = '';
+  ['#title', '#caption', '#link', '#ytTags', '#aiTopic'].forEach((s) => ($(s).value = ''));
   $('#ytSynthetic').checked = false; $('#ytKids').checked = false;
   $('#when').value = '';
+  $('#aiResult').classList.add('hidden');
   clearMedia();
   setWhen('now');
   updateCounts();
 }
+
+// ---------------- AI writer ----------------
+$('#aiChannel').value = store.get('lp.channel') || DEFAULT_CHANNEL;
+$('#aiChannel').addEventListener('change', () => store.set('lp.channel', $('#aiChannel').value.trim()));
+
+$('#aiToggle').addEventListener('click', () => {
+  const open = $('#aiPanel').classList.toggle('hidden') === false;
+  $('#aiToggle').setAttribute('aria-expanded', open);
+  if (open) {
+    if (!$('#aiTopic').value.trim()) $('#aiTopic').value = $('#title').value.trim() || $('#caption').value.trim().slice(0, 300);
+    $('#aiError').textContent = state.aiOn ? '' : 'AI writing is off. Add a GROQ_API_KEY secret to your Worker in Cloudflare (Settings, Variables and Secrets), then reload.';
+    $('#aiGo').disabled = !state.aiOn;
+    $('#aiTopic').focus();
+  }
+});
+
+let lastAi = null;
+$('#aiGo').addEventListener('click', async () => {
+  const topic = $('#aiTopic').value.trim();
+  if (!topic && !$('#caption').value.trim()) return ($('#aiError').textContent = 'Describe what the post is about first.');
+  $('#aiError').textContent = '';
+  const btn = $('#aiGo');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+  try {
+    lastAi = await api('/api/ai/write', {
+      method: 'POST',
+      body: {
+        topic, tone: $('#aiTone').value, channel: $('#aiChannel').value.trim(), type: state.type,
+        platforms: [...new Set(selectedTargets().map((t) => t.label))],
+        title: $('#title').value.trim(), caption: $('#caption').value.trim(),
+      },
+    });
+    renderAi();
+  } catch (e) { $('#aiError').textContent = e.message; }
+  finally { btn.disabled = false; btn.textContent = 'Write again'; }
+});
+
+function renderAi() {
+  const r = lastAi;
+  if (!r) return;
+  const box = $('#aiResult');
+  const cap = r.caption + (r.hashtags.length ? `\n\n${r.hashtags.join(' ')}` : '');
+  box.innerHTML = `
+    ${r.titles.length ? `<h3>Pick a title</h3>${r.titles.map((t, i) => `<button class="title-opt" data-title="${i}"><span>${esc(t)}</span><small>${t.length} chars</small></button>`).join('')}` : ''}
+    ${r.caption ? `<h3>Caption</h3><div class="ai-caption">${esc(cap)}</div>` : ''}
+    <div class="ai-actions">
+      <button class="btn primary sm" data-ai="all">Use all</button>
+      ${r.caption ? '<button class="btn sm" data-ai="caption">Use caption</button>' : ''}
+      ${r.tags.length ? `<button class="btn sm" data-ai="tags">Use ${r.tags.length} YouTube tags</button>` : ''}
+    </div>`;
+  box.classList.remove('hidden');
+  box.dataset.caption = cap;
+}
+$('#aiResult').addEventListener('click', (e) => {
+  const r = lastAi; if (!r) return;
+  const tBtn = e.target.closest('[data-title]');
+  if (tBtn) { $('#title').value = r.titles[+tBtn.dataset.title].slice(0, 100); toast('Title added'); }
+  const a = e.target.closest('[data-ai]')?.dataset.ai;
+  if (a === 'caption' || a === 'all') $('#caption').value = $('#aiResult').dataset.caption;
+  if (a === 'tags' || a === 'all') $('#ytTags').value = r.tags.join(', ');
+  if (a === 'all' && r.titles[0]) $('#title').value = r.titles[0].slice(0, 100);
+  if (a) toast(a === 'all' ? 'Title, caption and tags added' : a === 'caption' ? 'Caption added' : 'Tags added');
+  updateCounts(); renderPreview();
+});
 
 // ---------------- Queue ----------------
 $('#queueFilter').addEventListener('click', (e) => {
@@ -471,80 +685,77 @@ $('#queueFilter').addEventListener('click', (e) => {
 $('#refreshBtn').addEventListener('click', () => loadPosts());
 
 async function loadPosts() {
-  try {
-    const { posts } = await api('/api/posts');
-    state.posts = posts;
-    renderPosts();
-  } catch (e) { if (e.message !== 'Please log in') toast(e.message, 'bad'); }
+  try { state.posts = (await api('/api/posts')).posts; renderPosts(); }
+  catch (e) { if (e.message !== 'Please log in') toast(e.message, 'bad'); }
 }
-
 function filterPost(p) {
   if (state.filter === 'upcoming') return p.status === 'scheduled' || p.status === 'publishing';
   if (state.filter === 'done') return p.status === 'published' || p.status === 'partial';
-  if (state.filter === 'failed') return p.status === 'failed' || p.status === 'partial' || p.targets.some((t) => t.error);
+  if (state.filter === 'failed') return p.status === 'failed' || p.status === 'partial' || p.targets.some((t) => t.error && t.status !== 'published');
   return true;
 }
+const STATUS_TEXT = { scheduled: 'Scheduled', publishing: 'Publishing', published: 'Published', partial: 'Partly published', failed: 'Failed' };
+const TARGET_TEXT = { pending: 'waiting', processing: 'processing', published: 'live', failed: 'failed' };
 
 function renderPosts() {
   const active = state.posts.filter((p) => p.status === 'scheduled' || p.status === 'publishing').length;
-  $('#queueBadge').textContent = active;
-  $('#queueBadge').classList.toggle('hidden', !active);
+  $$('[data-badge]').forEach((b) => { b.textContent = active; b.classList.toggle('hidden', !active); });
 
   let posts = state.posts.filter(filterPost);
   if (state.filter === 'upcoming') posts = posts.slice().sort((a, b) => a.scheduled_at - b.scheduled_at);
   const list = $('#queueList');
   if (!posts.length) {
-    list.innerHTML = `<div class="empty">${state.filter === 'upcoming' ? 'Nothing scheduled. <a href="#compose" data-goto="compose">Create a post →</a>' : 'Nothing here yet.'}</div>`;
+    const msg = {
+      upcoming: ['Nothing scheduled', '<a href="#compose" data-goto="compose">Create a post</a> and it will show up here.'],
+      done: ['Nothing published yet', 'Published posts and their links appear here.'],
+      failed: ['All clear', 'Posts that fail on any platform show up here.'],
+      all: ['No posts yet', '<a href="#compose" data-goto="compose">Create your first post</a>.'],
+    }[state.filter];
+    list.innerHTML = `<div class="empty"><b>${msg[0]}</b>${msg[1]}</div>`;
     return;
   }
   let lastDay = '';
   list.innerHTML = posts.map((p) => {
     const day = dayLabel(p.scheduled_at);
-    const header = day !== lastDay ? `<div class="day">${day}</div>` : '';
+    const header = day !== lastDay ? `<h3 class="day">${day}</h3>` : '';
     lastDay = day;
+    const vert = p.type === 'short';
     const thumb = p.media_url
       ? p.media_kind === 'video' ? `<video src="${esc(p.media_url)}#t=0.5" preload="metadata" muted playsinline></video>` : `<img src="${esc(p.media_url)}" loading="lazy" alt="">`
-      : '📝';
-    const title = p.title || (p.caption || '').split('\n')[0] || '(no caption)';
+      : '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 6h14M5 11h14M5 16h9"/></svg>';
+    const title = p.title || (p.caption || '').split('\n')[0] || 'Untitled post';
     const due = p.scheduled_at <= Date.now();
     const targets = p.targets.map((t) => {
-      const label = `${PLATFORM[t.platform].label} ${FORMAT_LABEL[t.format] || ''}`;
-      const icon = { published: '✓', failed: '✕', processing: '…', pending: due ? '…' : '' }[t.status] || '';
-      const inner = `<span class="dot"></span>${esc(t.account_name || label)} · ${esc(FORMAT_LABEL[t.format] || t.format)} ${icon}`;
+      const fmt = shortLabel(FORMAT_LABEL[`${t.platform}:${t.format}`] || t.format);
+      const inner = `<span class="pbadge ${t.platform}">${PLATFORM[t.platform].short}</span>${esc(fmt)} <span class="st">${TARGET_TEXT[t.status] || t.status}</span>`;
       return t.remote_url
-        ? `<a class="tgt ${t.status}" href="${esc(t.remote_url)}" target="_blank" rel="noopener">${inner} ↗</a>`
-        : `<span class="tgt ${t.status} ${due ? 'due' : ''}" title="${esc(t.error || t.status)}">${inner}</span>`;
+        ? `<a class="qt ${t.status}" href="${esc(t.remote_url)}" target="_blank" rel="noopener" title="${esc(t.account_name || '')}">${inner}</a>`
+        : `<span class="qt ${t.status} ${due ? 'due' : ''}" title="${esc(t.account_name || '')}">${inner}</span>`;
     }).join('');
     const errors = p.targets.filter((t) => t.error && t.status !== 'published')
-      .map((t) => `<div class="tgt-error">${esc(PLATFORM[t.platform].label)}: ${esc(t.error)}${t.status === 'pending' ? ' (retrying)' : ''}</div>`).join('');
-    const canRetry = p.targets.some((t) => t.status === 'failed');
+      .map((t) => `<div class="qerr">${PLATFORM[t.platform].name}: ${esc(t.error)}${t.status === 'pending' ? ' Retrying automatically.' : ''}</div>`).join('');
     const actions = [
-      p.status === 'scheduled' ? `<button class="btn sm" data-act="now" data-id="${p.id}">🚀 Post now</button>` : '',
-      canRetry ? `<button class="btn sm" data-act="retry" data-id="${p.id}">↻ Retry failed</button>` : '',
-      `<button class="btn sm danger" data-act="delete" data-id="${p.id}">🗑 Delete</button>`,
+      p.status === 'scheduled' ? `<button class="linkbtn" data-act="now" data-id="${p.id}">Publish now</button>` : '',
+      p.targets.some((t) => t.status === 'failed') ? `<button class="linkbtn" data-act="retry" data-id="${p.id}">Retry</button>` : '',
+      `<button class="linkbtn danger" data-act="delete" data-id="${p.id}">Delete</button>`,
     ].join('');
-    return `${header}<div class="card"><div class="post">
-      <div class="thumb">${thumb}</div>
-      <div class="post-body">
-        <div class="post-top"><div class="post-title">${esc(title)}</div><span class="pill ${p.status}">${p.status}</span></div>
-        <div class="post-time">${fmtTime(p.scheduled_at)} · ${fmtEt(p.scheduled_at)} · ${p.type === 'short' ? 'Short/Reel' : p.type === 'long' ? 'Long video' : 'Post'}</div>
-        <div class="targets">${targets}</div>
-        ${errors}
-        <div class="post-actions">${actions}</div>
-      </div></div></div>`;
+    return `${header}<article class="qrow">
+      <div class="qthumb ${vert ? 'vert' : ''}">${thumb}</div>
+      <div class="qmain"><div class="qtitle">${esc(title)}</div>
+        <div class="qtime">${fmtTime(p.scheduled_at)} your time, ${fmtEt(p.scheduled_at)}</div>
+        <div class="qtargets">${targets}</div>${errors}</div>
+      <div class="qside"><span class="status ${p.status}">${STATUS_TEXT[p.status] || p.status}</span><div class="qactions">${actions}</div></div>
+    </article>`;
   }).join('');
 }
-
 $('#queueList').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const { act, id } = b.dataset;
   try {
     if (act === 'delete') {
       const p = state.posts.find((x) => x.id === id);
-      const msg = p?.status === 'published' || p?.status === 'partial'
-        ? 'Remove this from LaunchPad? (It stays live on the platforms; delete it there if you want it gone.)'
-        : 'Delete this scheduled post?';
-      if (!confirm(msg)) return;
+      const live = p?.status === 'published' || p?.status === 'partial';
+      if (!confirm(live ? 'Remove this from LaunchPad? It stays live on the platforms.' : 'Delete this post? It will not be published.')) return;
       await api(`/api/posts/${id}`, { method: 'DELETE' });
       toast('Deleted');
     } else if (act === 'retry') {
@@ -552,7 +763,7 @@ $('#queueList').addEventListener('click', async (e) => {
       toast('Retrying within a minute');
     } else if (act === 'now') {
       await api(`/api/posts/${id}/reschedule`, { method: 'POST', body: { scheduledAt: Date.now() } });
-      toast('Going out within about a minute 🚀', 'good');
+      toast('Publishing within a minute');
     }
     loadPosts();
   } catch (err) { toast(err.message, 'bad'); }
@@ -569,13 +780,12 @@ async function loadAccounts() {
     renderAccounts();
   } catch (e) { if (e.message !== 'Please log in') toast(e.message, 'bad'); }
 }
-
 function renderAccounts() {
   const el = $('#accountList');
-  if (!state.accounts.length) { el.innerHTML = '<p class="muted">Nothing connected yet.</p>'; return; }
+  if (!state.accounts.length) { el.innerHTML = '<p class="muted">Nothing connected yet. Add your accounts to start publishing.</p>'; return; }
   el.innerHTML = state.accounts.map((a) => `<div class="acct">${avatar(a)}
-    <div class="grow"><div>${esc(a.name)}</div><div class="muted small">${PLATFORM[a.platform].label}${a.meta?.pageName ? ` · via ${esc(a.meta.pageName)}` : ''}${a.meta?.handle ? ` · ${esc(a.meta.handle)}` : ''}</div></div>
-    <button class="btn sm danger" data-remove="${esc(a.id)}">Remove</button></div>`).join('');
+    <span class="who"><b>${esc(a.name)}</b><span>${PLATFORM[a.platform].name}${a.meta?.pageName ? `, via ${esc(a.meta.pageName)}` : ''}${a.meta?.handle ? `, ${esc(a.meta.handle)}` : ''}</span></span>
+    <button class="linkbtn danger" data-remove="${esc(a.id)}">Disconnect</button></div>`).join('');
 }
 $('#accountList').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-remove]'); if (!b) return;
@@ -583,7 +793,6 @@ $('#accountList').addEventListener('click', async (e) => {
   try { await api(`/api/accounts/${encodeURIComponent(b.dataset.remove)}`, { method: 'DELETE' }); loadAccounts(); }
   catch (err) { toast(err.message, 'bad'); }
 });
-
 $('#metaTokenBtn').addEventListener('click', async () => {
   const btn = $('#metaTokenBtn');
   const token = $('#metaToken').value.trim();
@@ -592,7 +801,7 @@ $('#metaTokenBtn').addEventListener('click', async () => {
   try {
     const r = await api('/api/accounts/meta-token', { method: 'POST', body: { token } });
     $('#metaToken').value = '';
-    toast(`Connected ${r.fb} Facebook Page(s), ${r.ig} Instagram account(s) ✓`, 'good');
+    toast(`Connected ${r.fb} Facebook Page${r.fb === 1 ? '' : 's'} and ${r.ig} Instagram account${r.ig === 1 ? '' : 's'}`);
     loadAccounts();
   } catch (e) { toast(e.message, 'bad'); }
   finally { btn.disabled = false; btn.textContent = 'Connect with token'; }
@@ -601,17 +810,16 @@ $('#metaTokenBtn').addEventListener('click', async () => {
 async function loadSetup() {
   try {
     const s = await api('/api/status');
-    const row = (label, ok, extra = '') => `<div class="row"><span>${label}</span><span class="${ok ? 'ok' : 'no'}">${ok ? '✓ set' : '✕ missing'}${extra}</span></div>`;
+    const row = (label, ok, okText = 'Set', noText = 'Missing') => `<div class="row"><span>${label}</span><span class="${ok ? 'ok' : 'no'}">${ok ? okText : noText}</span></div>`;
     $('#setupInfo').innerHTML = `
-      ${row('PUBLIC_URL', !!s.publicUrl, s.publicUrl ? '' : ' (using ' + esc(s.origin) + ')')}
-      ${row('Google (YouTube) keys', s.google)}
-      ${row('Meta (Facebook/Instagram) keys', s.meta)}
-      <div class="row"><span>File storage</span><span class="ok">${s.storage === 'r2' ? 'Cloudflare R2' : 'Google Drive'}</span></div>
-      <p class="small muted" style="margin-top:12px">Paste these redirect URLs into Google Cloud and Meta:</p>
-      <p class="small">Google: <code>${esc(s.redirects.google)}</code></p>
-      <p class="small">Meta: <code>${esc(s.redirects.meta)}</code></p>
-      <p class="small muted">Graph API ${esc(s.graphVersion)}</p>`;
-    if (!s.google || !s.meta) $('#setupBox').open = true;
+      ${row('Public address', !!s.publicUrl, esc(s.publicUrl || ''), 'Not set')}
+      ${row('Google keys (YouTube and Drive)', s.google)}
+      ${row('Meta keys (Facebook and Instagram)', s.meta, 'Set', 'Optional with a token')}
+      ${row('AI writing (Groq)', s.ai, 'On', 'Add GROQ_API_KEY')}
+      ${row('File storage', true, s.storage === 'r2' ? 'Cloudflare R2' : 'Google Drive')}
+      <p class="small muted">Redirect addresses for Google Cloud and Meta:</p>
+      <p class="small">Google <code>${esc(s.redirects.google)}</code></p>
+      <p class="small">Meta <code>${esc(s.redirects.meta)}</code></p>`;
   } catch {}
 }
 
@@ -620,12 +828,13 @@ async function boot() {
   try { await api('/api/me'); } catch { return; }
   showApp();
   const params = new URLSearchParams(location.search);
-  if (params.get('connected')) toast(`Connected: ${params.get('connected')} ✓`, 'good');
+  if (params.get('connected')) toast(`Connected ${params.get('connected')}`);
   if (params.get('error')) toast(params.get('error'), 'bad');
   if (params.has('connected') || params.has('error')) history.replaceState(null, '', location.pathname + location.hash);
 
-  api('/api/status').then((st) => { state.storage = st.storage || 'drive'; }).catch(() => {});
+  try { const s = await api('/api/status'); state.storage = s.storage || 'drive'; state.aiOn = !!s.ai; } catch {}
   quickTimes();
+  ytSummary();
   setType('short');
   updateCounts();
   await loadAccounts();
@@ -636,7 +845,7 @@ async function boot() {
 
 setInterval(() => {
   if (document.visibilityState === 'visible' && !$('#app').classList.contains('hidden')) {
-    loadPosts();
+    if (!$('#tab-queue').classList.contains('hidden')) loadPosts();
     quickTimes();
   }
 }, 20_000);

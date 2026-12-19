@@ -86,9 +86,18 @@ Page tokens made from a long-lived token don't expire. They stop working if you 
 
 ---
 
+## AI writing (optional)
+LaunchPad can write titles, captions, hashtags and YouTube tags with Groq.
+1. Create a free API key at https://console.groq.com/keys
+2. Cloudflare → your Worker → **Settings → Variables and Secrets → Add** → type **Secret**, name `GROQ_API_KEY`.
+3. Reload LaunchPad and tap **Write with AI** above the title.
+
+It uses `openai/gpt-oss-120b` and falls back to other Groq models if that one is retired. To pick a model yourself, add a `GROQ_MODEL` secret.
+
 ## Using it
 
-- **Compose:** pick a type, drop a file (it uploads right away, with progress), write the title and caption, choose accounts, then **Publish now** or **Schedule**. Quick buttons cover US prime time (7 PM / 9 PM ET), and every time is shown in both your local time and US Eastern.
+- **Compose:** pick a format, drop a file (it uploads right away, with progress), write the title and caption (or tap **Write with AI**), choose accounts, then **Publish now** or **Schedule**.
+- **Preview:** shows how the post will look as each format (YouTube Short or video, Facebook Reel, video, photo or text post, Instagram Reel or photo), with warnings when the shape, length, caption or hashtags won't fit that platform. Quick buttons cover US prime time (7 PM / 9 PM ET), and every time is shown in both your local time and US Eastern.
 - **YouTube settings:** visibility, category, tags, *Made for kids*, and the **AI/altered content** disclosure (tick this for realistic AI visuals).
 - **Queue:** live status per platform, links to the live posts, error messages, **Retry failed**, **Post now**, **Delete**.
 - Failed steps retry automatically (after 2 min, then 10 min) before being marked failed.
@@ -133,6 +142,7 @@ src/auth.js           password login, signed session cookie
 src/oauth.js          Google + Meta sign-in, token refresh
 src/media.js          uploads (Drive or R2), signed expiring media links
 src/storage.js        Google Drive / R2 storage
+src/ai.js             AI writing with Groq
 src/posts.js          create / list / retry / reschedule / delete
 src/scheduler.js      the every-minute job, retries, locking
 src/publishers/       youtube.js, facebook.js, instagram.js
