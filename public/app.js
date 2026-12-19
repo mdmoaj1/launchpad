@@ -167,16 +167,21 @@ const drop = $('#drop');
 drop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) handleFile(f); });
 $('#fileInput').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) handleFile(f); e.target.value = ''; });
 
+// Instagram only accepts JPEG. JPEG files are uploaded untouched; other formats
+// (PNG, WebP, HEIC) are converted once at maximum quality, full resolution.
 async function toJpeg(file) {
   if (/^image\/jpe?g$/.test(file.type)) return file;
-  const bmp = await createImageBitmap(file);
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   const c = document.createElement('canvas');
   c.width = bmp.width; c.height = bmp.height;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); // transparent areas become white
+  ctx.imageSmoothingEnabled = false;
   ctx.drawImage(bmp, 0, 0);
-  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
-  return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 1.0));
+  const out = new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+  out.convertedFrom = file.type.replace('image/', '').toUpperCase();
+  return out;
 }
 
 function xhrPut(url, blob, headers, onProgress) {
@@ -283,7 +288,7 @@ async function handleFile(file) {
   clearMedia(true);
   const url = URL.createObjectURL(file);
   const kind = file.type.startsWith('video/') ? 'video' : 'image';
-  state.local = { url, kind, name: file.name, size: file.size, ...(await readDimensions(file, url)) };
+  state.local = { url, kind, name: file.name, size: file.size, converted: file.convertedFrom || '', ...(await readDimensions(file, url)) };
   renderFileRow();
   renderDestinations();
 
@@ -318,7 +323,8 @@ function renderFileRow() {
   if (!l) { el.classList.add('hidden'); $('#dropEmpty').classList.remove('hidden'); return; }
   const dims = l.w ? `${l.w}×${l.h}` : '';
   const shape = l.w ? (l.h > l.w ? 'vertical' : l.w > l.h ? 'horizontal' : 'square') : '';
-  const bits = [fmtSize(l.size), dims, shape, l.dur ? fmtDur(l.dur) : ''].filter(Boolean).join(', ');
+  const quality = l.converted ? `converted from ${l.converted} at full quality` : 'original quality';
+  const bits = [fmtSize(l.size), dims, shape, l.dur ? fmtDur(l.dur) : '', quality].filter(Boolean).join(', ');
   el.innerHTML = `
     <span class="thumb">${l.kind === 'video' ? `<video src="${l.url}#t=0.5" muted playsinline preload="metadata"></video>` : `<img src="${l.url}" alt="">`}</span>
     <span class="meta"><b>${esc(l.name)}</b><span>${state.uploading ? 'Uploading' : state.media ? 'Ready' : ''}${state.uploading || state.media ? ', ' : ''}${esc(bits)}</span></span>
