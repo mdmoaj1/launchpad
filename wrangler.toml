@@ -12,7 +12,7 @@ run_worker_first = true
 [[d1_databases]]
 binding = "DB"
 database_name = "launchpad"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "42ccc144-3415-4be5-a4e5-4bee3a61f3de"
 
 # Video / image storage (Cloudflare R2, 10 GB free)
 [[r2_buckets]]
