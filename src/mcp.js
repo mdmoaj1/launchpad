@@ -2,6 +2,9 @@
 // LaunchPad analytics. Read-only. Protected by a private key you create in Settings.
 import { groqJson } from './ai.js';
 import { overview } from './analytics.js';
+import { getBrands, resolveScope } from './brands.js';
+import { listAccounts } from './db.js';
+import { ytSection } from './ytstudio.js';
 import { err, json, randomId, readJson, requestOrigin } from './util.js';
 
 const enc = new TextEncoder();
@@ -41,26 +44,43 @@ async function mcpAuthorized(request, env) {
 // ---------- tools ----------
 const daysProp = { type: 'integer', enum: [7, 28, 90], description: 'Length of the period in days (7, 28 or 90). Default 28.' };
 const platformProp = { type: 'string', enum: ['all', 'youtube', 'facebook', 'instagram'], description: 'Which platform. Default all.' };
+const scopeProp = { type: 'string', description: 'Optional: a brand name or an account name to limit the numbers to (see list_accounts). Default: all accounts.' };
+const channelProp = { type: 'string', description: 'YouTube channel name or account id (see list_accounts). Default: the first connected channel.' };
 
 const TOOLS = [
   {
+    name: 'list_accounts',
+    description: 'All connected YouTube channels, Facebook Pages and Instagram accounts, grouped into brands, with follower counts. Use the names as scope or channel in other tools.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'youtube_report',
+    description: 'YouTube Studio-style analytics for one channel. section=overview (views, watch hours, average view duration and percentage, subscribers gained and lost, Shorts vs videos, top videos), content (every recent upload with period and lifetime stats), audience (age and gender, countries, US states, devices, operating systems, subscribed vs not, playback locations) or reach (traffic sources, YouTube search terms, suggested-video sources, external sites, sharing services, which videos bring subscribers). Not available from Google: thumbnail impressions, click-through rate, real-time views.',
+    inputSchema: { type: 'object', properties: { section: { type: 'string', enum: ['overview', 'content', 'audience', 'reach'] }, channel: channelProp, days: { type: 'integer', enum: [7, 28, 90, 365], description: 'Default 28.' } }, required: ['section'] },
+  },
+  {
+    name: 'youtube_video',
+    description: 'One video\'s analytics since it was published: totals, views per day, audience retention curve (share of viewers still watching at each point, and how it compares with similar videos), traffic sources, countries, subscribed vs not.',
+    inputSchema: { type: 'object', properties: { video_id: { type: 'string' }, channel: channelProp }, required: ['video_id'] },
+  },
+  {
     name: 'get_overview',
     description: 'Headline growth numbers across YouTube, Facebook and Instagram: total followers, views, engagements, watch time and new followers for the period with the previous period for comparison, per-account totals, the Road to 1M projection, and plain-language findings.',
-    inputSchema: { type: 'object', properties: { days: daysProp, platform: platformProp } },
+    inputSchema: { type: 'object', properties: { days: daysProp, platform: platformProp, scope: scopeProp } },
   },
   {
     name: 'get_daily_metrics',
     description: 'Day-by-day series per platform for one metric: views (YouTube views, Facebook media views, Instagram reach), newFollowers (net on YouTube, gained on Facebook and Instagram), engagements, or watchMinutes (YouTube only).',
     inputSchema: {
       type: 'object',
-      properties: { days: daysProp, platform: platformProp, metric: { type: 'string', enum: ['views', 'newFollowers', 'engagements', 'watchMinutes'] } },
+      properties: { days: daysProp, platform: platformProp, scope: scopeProp, metric: { type: 'string', enum: ['views', 'newFollowers', 'engagements', 'watchMinutes'] } },
       required: ['metric'],
     },
   },
   {
     name: 'get_top_content',
     description: 'Best-performing videos and posts in the period with views, engagements, engagement rate, format (Short, Video, Reel, Post), and for YouTube average view percentage and subscribers gained.',
-    inputSchema: { type: 'object', properties: { days: daysProp, platform: platformProp, limit: { type: 'integer', minimum: 1, maximum: 12 } } },
+    inputSchema: { type: 'object', properties: { days: daysProp, platform: platformProp, scope: scopeProp, limit: { type: 'integer', minimum: 1, maximum: 12 } } },
   },
   {
     name: 'get_audience',
@@ -86,12 +106,43 @@ const TOOLS = [
 
 const iso = (ts) => (ts ? new Date(ts).toISOString().slice(0, 10) : null);
 
+async function youtubeAccount(env, channel) {
+  const yts = (await listAccounts(env)).filter((a) => a.platform === 'youtube');
+  if (!yts.length) throw new Error('No YouTube channel is connected to LaunchPad.');
+  if (!channel) return yts[0];
+  const c = String(channel).toLowerCase();
+  return yts.find((a) => a.id.toLowerCase() === c || a.name?.toLowerCase() === c) || yts.find((a) => a.name?.toLowerCase().includes(c)) || yts[0];
+}
+const slimVideo = (v) => ({ id: v.id, title: v.title, format: v.format, published: v.published?.slice(0, 10), url: v.url, privacy: v.privacy, durationSec: v.durationSec, period: v.period, lifetime: v.lifetime });
+
 async function runTool(env, name, args = {}) {
   const days = [7, 28, 90].includes(+args.days) ? +args.days : 28;
   const platform = args.platform || 'all';
+  const accountIds = await resolveScope(env, args.scope);
   switch (name) {
+    case 'list_accounts': {
+      const [brands, accounts] = await Promise.all([getBrands(env), listAccounts(env)]);
+      const o = await overview(env, { days: 28 }).catch(() => null);
+      const followers = Object.fromEntries((o?.accounts || []).map((a) => [a.id, a.followers]));
+      const row = (a) => ({ id: a.id, name: a.name, platform: a.platform, followers: followers[a.id] ?? null, inAnalytics: a.meta?.analytics !== false, inPublish: !a.meta?.hidden });
+      return {
+        brands: brands.map((b) => ({ name: b.name, accounts: accounts.filter((a) => a.meta?.brandId === b.id).map(row) })),
+        unassigned: accounts.filter((a) => !a.meta?.brandId || !brands.some((b) => b.id === a.meta.brandId)).map(row),
+      };
+    }
+    case 'youtube_report': {
+      const acc = await youtubeAccount(env, args.channel);
+      const d = [7, 28, 90, 365].includes(+args.days) ? +args.days : 28;
+      const r = await ytSection(env, acc.id, args.section || 'overview', d);
+      if (args.section === 'content' && r.videos) r.videos = r.videos.map(slimVideo);
+      return { channel: acc.name, ...r };
+    }
+    case 'youtube_video': {
+      const acc = await youtubeAccount(env, args.channel);
+      return { channel: acc.name, ...(await ytSection(env, acc.id, 'video', 28, String(args.video_id || ''))) };
+    }
     case 'get_overview': {
-      const o = await overview(env, { days, platform });
+      const o = await overview(env, { days, platform, accountIds });
       return {
         period: `${o.dates[0]} to ${o.dates.at(-1)} (${days} days)`,
         totals: o.kpis,
@@ -101,12 +152,12 @@ async function runTool(env, name, args = {}) {
       };
     }
     case 'get_daily_metrics': {
-      const o = await overview(env, { days, platform });
+      const o = await overview(env, { days, platform, accountIds });
       const metric = args.metric || 'views';
       return Object.fromEntries(Object.entries(o.series).map(([p, byDay]) => [p, Object.entries(byDay).map(([date, v]) => ({ date, value: v[metric] }))]));
     }
     case 'get_top_content': {
-      const o = await overview(env, { days, platform });
+      const o = await overview(env, { days, platform, accountIds });
       return o.top.slice(0, Math.min(12, +args.limit || 10)).map((t) => ({
         title: t.title, platform: t.platform, account: t.account, format: t.format, url: t.url, published: iso(t.published),
         views: t.views, engagements: t.engagements, engagementRate: t.engagementRate != null ? +(t.engagementRate * 100).toFixed(2) + '%' : null,
@@ -202,8 +253,8 @@ async function handleMessage(env, msg) {
         return rpc(id, {
           protocolVersion: params.protocolVersion || '2025-06-18',
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'launchpad-analytics', title: 'LaunchPad Analytics', version: '1.0.0' },
-          instructions: 'Read-only growth analytics for a creator\'s YouTube channel, Facebook Page and Instagram account. Use get_overview first, then drill down. Numbers come straight from the platforms\' APIs; YouTube data can lag 1–2 days.',
+          serverInfo: { name: 'launchpad-analytics', title: 'LaunchPad Analytics', version: '2.0.0' },
+          instructions: 'Read-only growth analytics for a creator\'s YouTube channels, Facebook Pages and Instagram accounts, grouped into brands. Start with list_accounts and get_overview, then drill down with youtube_report and youtube_video. Numbers come straight from the platforms\' APIs; YouTube data lags 1 to 3 days.',
         });
       case 'notifications/initialized':
       case 'notifications/cancelled':

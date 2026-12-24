@@ -1,4 +1,5 @@
 import { mountInsights } from './insights.js';
+import { getBrandsList, getScope, mountScope, onScopeChange, scopeAccountIds, setScopeData } from './scope.js';
 // LaunchPad dashboard (no build step)
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -33,6 +34,7 @@ const store = {
 };
 
 let insights = null;
+let brands = [];
 const state = {
   accounts: [],
   posts: [],
@@ -709,7 +711,12 @@ async function loadPosts() {
   try { state.posts = (await api('/api/posts')).posts; renderPosts(); }
   catch (e) { if (e.message !== 'Please log in') toast(e.message, 'bad'); }
 }
+function inScope(p) {
+  const ids = scopeAccountIds();
+  return !ids || p.targets.some((t) => ids.includes(t.account_id));
+}
 function filterPost(p) {
+  if (!inScope(p)) return false;
   if (state.filter === 'upcoming') return p.status === 'scheduled' || p.status === 'publishing';
   if (state.filter === 'done') return p.status === 'published' || p.status === 'partial';
   if (state.filter === 'failed') return p.status === 'failed' || p.status === 'partial' || p.targets.some((t) => t.error && t.status !== 'published');
@@ -793,15 +800,118 @@ $('#queueList').addEventListener('click', async (e) => {
 // ---------------- Accounts ----------------
 async function loadAccounts() {
   try {
-    const { accounts } = await api('/api/accounts');
+    const [{ accounts }, b] = await Promise.all([api('/api/accounts'), api('/api/brands').catch(() => ({ brands: [] }))]);
     state.accounts = accounts;
+    brands = b.brands || [];
+    setScopeData(accounts, brands);
     for (const id of [...state.selected]) if (!accounts.some((a) => a.id === id)) state.selected.delete(id);
     if (!state.selected.size) accounts.filter((a) => !a.meta?.hidden).forEach((a) => state.selected.add(a.id));
+    applyScopeToCompose();
     renderDestinations();
     renderAccounts();
     renderVisibility();
+    renderBrands();
   } catch (e) { if (e.message !== 'Please log in') toast(e.message, 'bad'); }
 }
+
+// ---------------- Scope (brand / account switcher) ----------------
+function applyScopeToCompose() {
+  const ids = scopeAccountIds();
+  if (!ids) return;
+  // Pre-select only this brand's (or account's) accounts for new posts
+  state.selected = new Set(state.accounts.filter((a) => ids.includes(a.id) && !a.meta?.hidden).map((a) => a.id));
+}
+onScopeChange(() => {
+  applyScopeToCompose();
+  renderDestinations();
+  renderPosts();
+  if (!$('#tab-insights').classList.contains('hidden') && insights) insights.load();
+});
+
+// ---------------- Brands ----------------
+const PNAME = { youtube: 'YouTube', facebook: 'Facebook', instagram: 'Instagram' };
+function brandSuggestions() {
+  // Group unassigned accounts that share a distinctive word in their names (e.g. "Sondhan Studio", "@sondhanyt")
+  const free = state.accounts.filter((a) => !a.meta?.brandId || !brands.some((b) => b.id === a.meta.brandId));
+  const stop = new Set(['studio', 'official', 'channel', 'page', 'tv', 'yt', 'media', 'the', 'and', 'with', 'news', 'shorts', 'clips']);
+  const words = (a) => [...new Set(String(a.name).toLowerCase().replace(/^@/, '').split(/[^\p{L}\p{N}]+/u).flatMap((w) => [w, w.replace(/(yt|tv|official|studio|ig|fb)$/, '')]).filter((w) => w.length >= 4 && !stop.has(w)))];
+  const groups = {};
+  for (const a of free) for (const w of words(a)) (groups[w] ||= new Set()).add(a.id);
+  const seen = new Set(), out = [];
+  for (const [w, set] of Object.entries(groups).sort((x, y) => y[1].size - x[1].size)) {
+    const ids = [...set].filter((id) => !seen.has(id));
+    if (ids.length < 2) continue;
+    ids.forEach((id) => seen.add(id));
+    out.push({ name: w.charAt(0).toUpperCase() + w.slice(1), ids });
+  }
+  return out.slice(0, 4);
+}
+function renderBrands() {
+  const el = $('#brandList');
+  if (!el) return;
+  const chip = (a, brandId) => `<span class="mchip">${avatar(a)}<span>${esc(a.name)}<small>${PNAME[a.platform]}</small></span>${brandId ? `<button class="x" data-unassign="${esc(a.id)}" aria-label="Remove ${esc(a.name)} from brand">×</button>` : ''}</span>`;
+  const free = state.accounts.filter((a) => !a.meta?.brandId || !brands.some((b) => b.id === a.meta.brandId));
+  el.innerHTML = brands.map((b) => {
+    const members = state.accounts.filter((a) => a.meta?.brandId === b.id);
+    const options = state.accounts.filter((a) => a.meta?.brandId !== b.id);
+    return `<div class="brand-card" data-brand="${esc(b.id)}">
+      <div class="bc-head">
+        <input class="bc-name" value="${esc(b.name)}" aria-label="Brand name" data-rename="${esc(b.id)}">
+        <button class="linkbtn danger" data-del-brand="${esc(b.id)}">Delete</button>
+      </div>
+      <div class="bc-members">${members.map((a) => chip(a, b.id)).join('') || '<span class="small muted">No accounts yet.</span>'}</div>
+      ${options.length ? `<select class="bc-add" data-add-to="${esc(b.id)}" aria-label="Add an account to ${esc(b.name)}"><option value="">Add an account…</option>${options.map((a) => `<option value="${esc(a.id)}">${esc(a.name)} (${PNAME[a.platform]})${a.meta?.brandId ? ', moves from its brand' : ''}</option>`).join('')}</select>` : ''}
+    </div>`;
+  }).join('') + (free.length ? `<div class="brand-card unassigned"><div class="bc-head"><b>Not in a brand</b></div><div class="bc-members">${free.map((a) => chip(a)).join('')}</div></div>` : '');
+  const sug = brandSuggestions();
+  $('#brandSuggest').innerHTML = sug.length ? `<div class="suggest">${sug.map((g, i) => `<div><span>Suggested brand <b>${esc(g.name)}</b>: ${g.ids.map((id) => esc(state.accounts.find((a) => a.id === id)?.name)).join(', ')}</span><button class="btn sm" data-suggest="${i}">Create</button></div>`).join('')}</div>` : '';
+  $('#brandSuggest').dataset.sug = JSON.stringify(sug);
+}
+async function brandAction(fn, okMsg) {
+  try { await fn(); if (okMsg) toast(okMsg); await loadAccounts(); } catch (e) { toast(e.message, 'bad'); }
+}
+$('#brandNew').addEventListener('click', () => {
+  const name = prompt('Brand name (for example Sondhan or Signal Lost)');
+  if (name?.trim()) brandAction(() => api('/api/brands', { method: 'POST', body: { name } }), `Created ${name.trim()}`);
+});
+$('#brandSuggest').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-suggest]'); if (!b) return;
+  const g = JSON.parse($('#brandSuggest').dataset.sug)[+b.dataset.suggest];
+  brandAction(() => api('/api/brands', { method: 'POST', body: { name: g.name, accounts: g.ids } }), `Created ${g.name}`);
+});
+$('#brandList').addEventListener('change', (e) => {
+  const sel = e.target.closest('[data-add-to]');
+  if (sel?.value) brandAction(() => api(`/api/accounts/${encodeURIComponent(sel.value)}`, { method: 'PATCH', body: { brandId: sel.dataset.addTo } }), 'Added to brand');
+});
+$('#brandList').addEventListener('focusout', (e) => {
+  const inp = e.target.closest('[data-rename]'); if (!inp) return;
+  const b = brands.find((x) => x.id === inp.dataset.rename);
+  if (b && inp.value.trim() && inp.value.trim() !== b.name) brandAction(() => api(`/api/brands/${encodeURIComponent(b.id)}`, { method: 'PATCH', body: { name: inp.value } }), 'Renamed');
+});
+$('#brandList').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-rename]')) e.target.blur(); });
+$('#brandList').addEventListener('click', (e) => {
+  const un = e.target.closest('[data-unassign]');
+  if (un) return brandAction(() => api(`/api/accounts/${encodeURIComponent(un.dataset.unassign)}`, { method: 'PATCH', body: { brandId: null } }), 'Removed from brand');
+  const del = e.target.closest('[data-del-brand]');
+  if (del && confirm('Delete this brand? Its accounts stay connected and move to "Not in a brand".')) brandAction(() => api(`/api/brands/${encodeURIComponent(del.dataset.delBrand)}`, { method: 'DELETE' }), 'Brand deleted');
+});
+
+// ---------------- Theme ----------------
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('lp.theme', t); } catch {}
+  const btn = $('#themeBtn');
+  btn.innerHTML = t === 'dark'
+    ? '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+  btn.setAttribute('aria-label', t === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'dark' ? '#0F1114' : '#F1F2EF');
+}
+setTheme(document.documentElement.dataset.theme || 'light');
+$('#themeBtn').addEventListener('click', () => {
+  setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  if (insights && !$('#tab-insights').classList.contains('hidden')) insights.load(); // redraw charts in new colors
+});
 
 function renderVisibility() {
   const el = $('#visList');
@@ -933,7 +1043,7 @@ async function boot() {
   if (params.has('connected') || params.has('error')) history.replaceState(null, '', location.pathname + location.hash);
 
   try { const s = await api('/api/status'); state.storage = s.storage || 'drive'; state.aiOn = !!s.ai; } catch {}
-  if (!insights) insights = mountInsights({ api, toast, setTab });
+  if (!insights) { mountScope({ goto: setTab }); insights = mountInsights({ api, toast, setTab }); }
   quickTimes();
   ytSummary();
   setType('short');

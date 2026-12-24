@@ -1,5 +1,7 @@
 // Insights page: Road to 1M, KPIs, trends, top content, audience, AI advice.
 import { barList, fmtCompact, fmtFull, lineChart, sparkline } from './charts.js';
+import { getScope, scopeAccount, scopeAccountIds, scopeLabel, setScopeData } from './scope.js';
+import { mountStudio } from './studio.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -117,11 +119,14 @@ function findingsHtml(o) {
 
 // ---------------- Page ----------------
 export function mountInsights({ api, toast, setTab }) {
-  const root = $('#tab-insights');
+  const page = $('#tab-insights');
+  page.innerHTML = '<div id="ovWrap"></div><div id="studioWrap" class="hidden"></div>';
+  const root = $('#ovWrap', page);
+  let studio = null;
   root.innerHTML = `
     <div class="ins-head">
       <div>
-        <h1>Insights</h1>
+        <h1 id="insTitle">Insights</h1>
         <p class="small muted" id="insUpdated">Loading your numbers…</p>
       </div>
       <div class="ins-controls">
@@ -151,12 +156,33 @@ export function mountInsights({ api, toast, setTab }) {
   $('#insRefresh', root).addEventListener('click', () => load(true));
 
   async function load(fresh = false) {
+    // A single YouTube channel gets the full Studio view
+    const acc = scopeAccount();
+    const isYT = acc?.platform === 'youtube';
+    $('#studioWrap', page).classList.toggle('hidden', !isYT);
+    root.classList.toggle('hidden', isYT);
+    if (isYT) {
+      studio ||= mountStudio($('#studioWrap', page), { api, toast });
+      studio.show(acc);
+      return;
+    }
+    const sc = getScope();
+    $('#insTitle', root).textContent = sc.type === 'all' ? 'Insights' : scopeLabel();
+    $('#insPlatform', root).classList.toggle('hidden', sc.type === 'account');
+    if (sc.type === 'account') st.platform = 'all';
     if (st.loading) return;
     st.loading = true;
     $('#insRefresh', root).disabled = true;
     if (fresh || !st.data) $('#insUpdated', root).textContent = fresh ? 'Refreshing from the platforms…' : 'Loading your numbers…';
     try {
-      st.data = await api(`/api/insights?days=${st.days}&platform=${st.platform}${fresh ? '&fresh=1' : ''}`);
+      const ids = scopeAccountIds();
+      if (ids && !ids.length) {
+        $('#insBody', root).innerHTML = '<div class="panel onboarding"><h2>This brand has no accounts yet</h2><p class="muted">Add accounts to it in Accounts, under Brands.</p><div class="ob-actions"><button class="btn primary" data-goto="accounts">Manage brands</button></div></div>';
+        $('#insUpdated', root).textContent = '';
+        return;
+      }
+      st.data = await api(`/api/insights?days=${st.days}&platform=${st.platform}${ids ? `&accounts=${encodeURIComponent(ids.join(','))}` : ''}${fresh ? '&fresh=1' : ''}`);
+      setScopeData(null, null, Object.fromEntries(st.data.accounts.map((a) => [a.id, a.followers])));
       render();
       clearTimeout(st.poll);
       // Accounts still loading in the background: look again in a minute (stored data only, no live fetch)
@@ -186,7 +212,7 @@ export function mountInsights({ api, toast, setTab }) {
     }
     const hasYT = o.accounts.some((a) => a.platform === 'youtube');
     body.innerHTML = `
-      ${st.platform === 'all' ? roadHtml(o) : ''}
+      ${st.platform === 'all' && getScope().type !== 'account' ? roadHtml(o) : ''}
       ${kpisHtml(o)}
       <section class="panel chart-panel">
         <div class="panel-head">

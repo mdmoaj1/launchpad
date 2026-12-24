@@ -1,5 +1,7 @@
 import { aiWrite } from './ai.js';
-import { dailySnapshots, overview, refreshStaleReports } from './analytics.js';
+import { brandsApi } from './brands.js';
+import { ytStudio } from './ytstudio.js';
+import { dailySnapshots, ensureAnalyticsTables, overview, refreshStaleReports } from './analytics.js';
 import { handleMcp, insightsAdvice, mcpCreateKey, mcpRevokeKey, mcpStatus } from './mcp.js';
 import { handleLogin, handleLogout, isAuthed } from './auth.js';
 import { deleteAccount, listAccounts, setAccountSwitches } from './db.js';
@@ -54,9 +56,17 @@ async function route(request, env) {
   if (p === '/api/ai/write' && m === 'POST') return aiWrite(request, env);
   if (p === '/api/insights' && m === 'GET') {
     const q = url.searchParams;
-    return json(await overview(env, { days: +q.get('days') || 28, platform: q.get('platform') || 'all', fresh: q.get('fresh') === '1' }));
+    const accountIds = q.get('accounts') ? q.get('accounts').split(',').filter(Boolean) : null;
+    return json(await overview(env, { days: +q.get('days') || 28, platform: q.get('platform') || 'all', fresh: q.get('fresh') === '1', accountIds }));
   }
   if (p === '/api/insights/advice' && m === 'POST') return insightsAdvice(request, env);
+  if (p === '/api/brands') return brandsApi(request, env);
+  const bm = p.match(/^\/api\/brands\/([^/]+)$/);
+  if (bm) return brandsApi(request, env, decodeURIComponent(bm[1]));
+  const ys = p.match(/^\/api\/yt\/([^/]+)\/(overview|content|audience|reach)$/);
+  if (ys && m === 'GET') { await ensureAnalyticsTables(env); return ytStudio(request, env, decodeURIComponent(ys[1]), ys[2]); }
+  const yv = p.match(/^\/api\/yt\/([^/]+)\/video\/([\w-]{6,20})$/);
+  if (yv && m === 'GET') { await ensureAnalyticsTables(env); return ytStudio(request, env, decodeURIComponent(yv[1]), 'video', yv[2]); }
   if (p === '/api/mcp' && m === 'GET') return mcpStatus(request, env);
   if (p === '/api/mcp/key' && m === 'POST') return mcpCreateKey(request, env);
   if (p === '/api/mcp/key' && m === 'DELETE') return mcpRevokeKey(env);
@@ -79,6 +89,7 @@ async function route(request, env) {
     const patch = {};
     if ('hidden' in body) patch.hidden = body.hidden;
     if ('analytics' in body) patch.analytics = body.analytics;
+    if ('brandId' in body) patch.brandId = body.brandId;
     if (!(await setAccountSwitches(env, decodeURIComponent(match[1]), patch))) return err('Account not found', 404);
     return json({ ok: true });
   }

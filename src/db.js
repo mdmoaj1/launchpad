@@ -4,7 +4,7 @@ export function getAccount(env, id) {
   return env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(id).first();
 }
 
-const USER_SWITCHES = ['hidden', 'analytics']; // set in Settings; kept when an account reconnects
+const USER_SWITCHES = ['hidden', 'analytics', 'brandId']; // set in Settings; kept when an account reconnects
 
 export async function upsertAccount(env, a) {
   const t = now();
@@ -50,6 +50,7 @@ export async function setAccountSwitches(env, id, patch) {
   try { meta = row.meta ? JSON.parse(row.meta) : {}; } catch {}
   if ('hidden' in patch) meta.hidden = !!patch.hidden;
   if ('analytics' in patch) meta.analytics = !!patch.analytics;
+  if ('brandId' in patch) { if (patch.brandId) meta.brandId = String(patch.brandId); else delete meta.brandId; }
   await env.DB.prepare('UPDATE accounts SET meta = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(meta), now(), id).run();
   return true;
 }

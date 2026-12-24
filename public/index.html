@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#F1F2EF" />
+  <script>try{var t=localStorage.getItem("lp.theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.dataset.theme=t;}catch(e){}</script>
   <title>LaunchPad</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2316181C'/><path d='M10 22V10h3v9.5h7V22z' fill='%23F1F2EF'/></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -28,7 +29,15 @@
 
   <div id="app" class="hidden">
     <header class="topbar">
-      <div class="wordmark"><span class="mark">L</span>LaunchPad</div>
+      <div class="wordmark"><span class="mark">L</span><span class="wm-text">LaunchPad</span></div>
+      <div class="scope">
+        <button class="scope-btn" id="scopeBtn" aria-haspopup="listbox" aria-expanded="false" aria-label="Choose brand or account"></button>
+        <div class="scope-panel hidden" id="scopePanel">
+          <input type="search" id="scopeSearch" placeholder="Search brands and accounts" aria-label="Search brands and accounts">
+          <div class="sp-list" id="scopeList" role="listbox"></div>
+          <button class="sp-manage" id="scopeManage">Manage brands and accounts</button>
+        </div>
+      </div>
       <nav class="nav" id="nav" aria-label="Main">
         <button data-tab="insights" class="active">Insights</button>
         <button data-tab="compose">Publish</button>
@@ -36,7 +45,10 @@
         <button data-tab="accounts">Accounts</button>
         <button data-tab="settings">Settings</button>
       </nav>
-      <button id="logoutBtn" class="btn ghost sm">Log out</button>
+      <div class="top-actions">
+        <button id="themeBtn" class="icon-btn" aria-label="Switch to dark theme" title="Switch theme"></button>
+        <button id="logoutBtn" class="btn ghost sm">Log out</button>
+      </div>
     </header>
 
     <main>
@@ -214,6 +226,11 @@
       <!-- ================= Accounts ================= -->
       <section id="tab-accounts" class="tab hidden">
         <div class="page-head"><h1>Accounts</h1></div>
+        <div class="panel brands-panel">
+          <div class="panel-head"><div><h2>Brands</h2><p class="small muted">Group a brand's YouTube, Facebook and Instagram accounts. Pick a brand in the switcher at the top to see and publish for just that brand.</p></div><button class="btn primary sm" id="brandNew">New brand</button></div>
+          <div id="brandSuggest"></div>
+          <div id="brandList" class="brand-list"></div>
+        </div>
         <div class="acct-grid">
           <div class="panel">
             <h2>Connected</h2>

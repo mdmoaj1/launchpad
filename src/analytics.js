@@ -366,10 +366,10 @@ export async function accountReport(env, acc, days, live = false) {
 }
 
 /** Everything the Insights page and the MCP tools need. */
-export async function overview(env, { days = 28, platform = 'all', fresh = false } = {}) {
+export async function overview(env, { days = 28, platform = 'all', fresh = false, accountIds = null } = {}) {
   await ensureAnalyticsTables(env);
   days = [7, 28, 90].includes(+days) ? +days : 28;
-  const accounts = (await listAccounts(env)).filter((a) => a.meta?.analytics !== false);
+  const accounts = (await listAccounts(env)).filter((a) => a.meta?.analytics !== false && (!accountIds || accountIds.includes(a.id)));
   const full = await Promise.all(accounts.map(async (a) => {
     const row = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(a.id).first();
     return { ...row, meta: a.meta };

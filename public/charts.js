@@ -32,6 +32,7 @@ function niceTicksSigned(min, max, count = 4) {
  */
 export function lineChart(host, opts) {
   host.innerHTML = '';
+  const xf = opts.xFormat || fmtDay, tf = opts.tickFormat || fmtCompact;
   host.classList.add('lc');
   const fmt = opts.format || fmtCompact;
   const series = opts.series.filter((s) => s.values.some((v) => v != null));
@@ -61,7 +62,7 @@ export function lineChart(host, opts) {
     const m = { t: 12, r: series.length > 1 ? 74 : 16, b: 28, l: 46 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const all = series.flatMap((s) => s.values.filter((v) => v != null));
-    const ticks = niceTicksSigned(Math.min(0, ...all), Math.max(...all, 1));
+    const ticks = opts.yMax ? niceTicks(opts.yMax) : niceTicksSigned(Math.min(0, ...all), Math.max(...all, 1));
     const y0 = ticks[0], y1 = ticks.at(-1);
     const n = opts.dates.length;
     const x = (i) => m.l + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
@@ -75,7 +76,7 @@ export function lineChart(host, opts) {
     let html = '';
     for (const t of ticks) {
       html += `<line class="grid ${t === 0 ? 'zero' : ''}" x1="${m.l}" x2="${m.l + iw}" y1="${y(t)}" y2="${y(t)}"/>`;
-      html += `<text class="tick" x="${m.l - 8}" y="${y(t) + 4}" text-anchor="end">${esc(fmtCompact(t))}</text>`;
+      html += `<text class="tick" x="${m.l - 8}" y="${y(t) + 4}" text-anchor="end">${esc(tf(t))}</text>`;
     }
     // Evenly spaced date ticks: first, every `step` days, and the last one if it isn't crowded
     const want = W < 480 ? 4 : 7;
@@ -84,7 +85,7 @@ export function lineChart(host, opts) {
     for (let i = 0; i < n; i += step) idx.push(i);
     if (n > 1 && idx.at(-1) !== n - 1) { if (n - 1 - idx.at(-1) < step / 2) idx.pop(); idx.push(n - 1); }
     idx.forEach((i, k) => {
-      html += `<text class="tick" x="${x(i)}" y="${H - 8}" text-anchor="${k === 0 ? 'start' : k === idx.length - 1 ? 'end' : 'middle'}">${esc(fmtDay(opts.dates[i]))}</text>`;
+      html += `<text class="tick" x="${x(i)}" y="${H - 8}" text-anchor="${k === 0 ? 'start' : k === idx.length - 1 ? 'end' : 'middle'}">${esc(xf(opts.dates[i]))}</text>`;
     });
     const ends = [];
     for (const s of series) {
@@ -100,7 +101,7 @@ export function lineChart(host, opts) {
         area = `M${x(first)},${y(Math.max(0, y0))}` + s.values.map((v, i) => (v == null || i < first || i > last ? '' : `L${x(i).toFixed(1)},${y(v).toFixed(1)}`)).join('') + `L${x(last)},${y(Math.max(0, y0))}Z`;
         html += `<path d="${area}" fill="${s.color}" opacity=".1"/>`;
       }
-      html += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      html += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? 'stroke-dasharray="5 4"' : ''}/>`;
       if (last != null) {
         html += `<circle cx="${x(last)}" cy="${y(s.values[last])}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`;
         ends.push({ s, yPos: y(s.values[last]), v: s.values[last] });
@@ -110,7 +111,7 @@ export function lineChart(host, opts) {
     if (series.length > 1) {
       ends.sort((a, b) => a.yPos - b.yPos);
       for (let i = 1; i < ends.length; i++) if (ends[i].yPos - ends[i - 1].yPos < 14) ends[i].yPos = ends[i - 1].yPos + 14;
-      for (const e of ends) html += `<text class="endlabel" x="${m.l + iw + 8}" y="${e.yPos + 4}">${esc(e.s.short || e.s.name)} ${esc(fmtCompact(e.v))}</text>`;
+      for (const e of ends) html += `<text class="endlabel" x="${m.l + iw + 8}" y="${e.yPos + 4}">${esc(e.s.short || e.s.name)} ${esc(tf(e.v))}</text>`;
     }
     html += `<line class="cross hidden" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}"/>`;
     html += `<rect class="hit" x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/>`;
@@ -124,7 +125,7 @@ export function lineChart(host, opts) {
       const px = ((clientX - r.left) / r.width) * W;
       const i = Math.max(0, Math.min(n - 1, Math.round(((px - m.l) / iw) * (n - 1))));
       cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.classList.remove('hidden');
-      tip.innerHTML = `<b>${esc(fmtDay(opts.dates[i]))}</b>` + series.map((s) => `<div><i style="background:${s.color}"></i>${esc(s.name)}<span>${s.values[i] == null ? '–' : esc(fmt(s.values[i]))}</span></div>`).join('');
+      tip.innerHTML = `<b>${esc(xf(opts.dates[i]))}</b>` + series.map((s) => `<div><i style="background:${s.color}"></i>${esc(s.name)}<span>${s.values[i] == null ? '–' : esc(fmt(s.values[i]))}</span></div>`).join('');
       tip.classList.remove('hidden');
       const left = (x(i) / W) * r.width;
       tip.style.left = `${Math.min(r.width - tip.offsetWidth - 4, Math.max(4, left + 12 > r.width / 2 ? left - tip.offsetWidth - 12 : left + 12))}px`;
@@ -144,7 +145,7 @@ export function lineChart(host, opts) {
   tbtn.textContent = 'Show as table';
   const table = document.createElement('div');
   table.className = 'chart-table hidden';
-  table.innerHTML = `<table><thead><tr><th>Date</th>${series.map((s) => `<th>${esc(s.name)}</th>`).join('')}</tr></thead><tbody>${opts.dates.map((d, i) => `<tr><td>${esc(fmtDay(d))}</td>${series.map((s) => `<td>${s.values[i] == null ? '–' : esc(fmtFull(s.values[i]))}</td>`).join('')}</tr>`).reverse().join('')}</tbody></table>`;
+  table.innerHTML = `<table><thead><tr><th>${esc(opts.xLabel || 'Date')}</th>${series.map((s) => `<th>${esc(s.name)}</th>`).join('')}</tr></thead><tbody>${opts.dates.map((d, i) => `<tr><td>${esc(xf(d))}</td>${series.map((s) => `<td>${s.values[i] == null ? '–' : esc(fmt(s.values[i]))}</td>`).join('')}</tr>`)[opts.keepOrder ? 'slice' : 'reverse']().join('')}</tbody></table>`;
   tbtn.addEventListener('click', () => { const open = table.classList.toggle('hidden') === false; tbtn.textContent = open ? 'Hide table' : 'Show as table'; });
   host.append(tbtn, table);
 }

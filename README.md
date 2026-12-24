@@ -86,6 +86,18 @@ Page tokens made from a long-lived token don't expire. They stop working if you 
 
 ---
 
+## Brands and multiple accounts
+Connect as many YouTube channels, Facebook Pages and Instagram accounts as you like: tap **Connect YouTube** again and pick another channel, or select several Pages and Instagram accounts on Facebook's screen. In **Accounts → Brands**, group each brand's accounts (LaunchPad suggests groups from matching names). The switcher at the top chooses **All accounts**, a **brand** or a **single account**; Insights, Publish (which accounts are pre-selected) and Queue all follow it. Light and dark themes are in the top bar.
+
+## YouTube Studio view
+Pick a YouTube channel in the switcher to open its Studio-style analytics (7, 28, 90 or 365 days):
+- **Overview:** views, watch hours, net subscribers and engagement per day with previous-period comparison, average view duration and percentage, Shorts vs videos, top content.
+- **Content:** up to 200 newest uploads in a sortable, searchable table (Shorts or videos). Tap a video for its own analytics: audience retention curve, views per day, traffic sources, countries.
+- **Audience:** age and gender, every country, US states, devices, operating systems, subscribed vs not, where people watch.
+- **Reach:** traffic sources (and over time), YouTube search terms, suggested-video sources, external sites, sharing services, which videos bring subscribers.
+
+Google's API doesn't give apps thumbnail impressions, click-through rate, real-time views or new vs returning viewers, so those stay in YouTube Studio. Each section is stored and refreshed every 6 hours (Refresh now fetches it immediately), and loads on its own so it stays within Cloudflare's free plan.
+
 ## Insights (analytics)
 The Insights tab is the home screen. It shows your progress to 1M followers (a log-scale rail, current pace, projected dates and the daily growth needed for 6, 12 or 24 months), views, new followers, engagement and watch time with the previous period for comparison, day-by-day charts per platform, top content, where YouTube views come from, top countries, plain-language findings, and an AI growth plan.
 
@@ -103,7 +115,7 @@ LaunchPad has a read-only MCP server at `/mcp`, so Claude, ChatGPT, Cursor and o
    **ChatGPT:** Settings → Apps and Connectors → Create (developer mode) → paste the URL, no authentication.
 3. Ask things like "How did my Shorts do this month?" or "What should I post next week to grow faster?"
 
-Tools: `get_overview`, `get_daily_metrics`, `get_top_content`, `get_audience`, `get_road_to_million`, `get_follower_history`, `list_posts`. Anyone with the URL can read your analytics, so keep it private. **Turn off** or **Create a new URL** cuts off the old one immediately.
+Tools: `list_accounts`, `youtube_report` (overview, content, audience, reach for any channel), `youtube_video`, `get_overview`, `get_daily_metrics`, `get_top_content` (these three take a brand or account as scope), `get_audience`, `get_road_to_million`, `get_follower_history`, `list_posts`. Anyone with the URL can read your analytics, so keep it private. **Turn off** or **Create a new URL** cuts off the old one immediately.
 
 ## AI writing (optional)
 LaunchPad can write titles, captions, hashtags and YouTube tags with Groq.
@@ -164,6 +176,10 @@ src/storage.js        Google Drive / R2 storage
 src/ai.js             AI writing with Groq
 src/analytics.js      YouTube, Facebook and Instagram analytics, Road to 1M, daily snapshots
 src/mcp.js            MCP server for AI tools, AI growth plan
+src/ytstudio.js       YouTube Studio-style sections and per-video analytics
+src/brands.js         brands (groups of accounts)
+public/studio.js      YouTube Studio view
+public/scope.js       brand and account switcher
 public/insights.js    Insights page
 public/charts.js      SVG charts (line with hover and table view, bars, sparklines)
 src/posts.js          create / list / retry / reschedule / delete
