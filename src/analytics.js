@@ -71,8 +71,13 @@ function range(days) {
 function friendlyError(platform, e) {
   const m = String(e?.message || e);
   if (platform === 'youtube') {
-    if (/has not been used|is disabled|accessNotConfigured|SERVICE_DISABLED/i.test(m)) return 'Turn on "YouTube Analytics API" in Google Cloud (APIs & Services → Library), then refresh.';
-    if (/insufficient|scope|403/i.test(m)) return 'Reconnect YouTube in Accounts so LaunchPad can read analytics.';
+    if (/has not been used|is disabled|accessNotConfigured|SERVICE_DISABLED/i.test(m)) {
+      // Google names the project in this error; the API must be on in the SAME project as LaunchPad's OAuth client
+      const proj = /project[^\d]{0,12}(\d{6,})/i.exec(m)?.[1];
+      return `Turn on "YouTube Analytics API" in Google Cloud${proj ? ` project number ${proj} (the one LaunchPad signs in with)` : ''}: APIs & Services → Library. It can take a few minutes to start working.`;
+    }
+    if (/insufficient.*scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(m)) return 'Reconnect YouTube in Accounts so LaunchPad can read analytics (Google needs your OK for the analytics permission).';
+    if (/forbidden|403/i.test(m)) return `YouTube refused the analytics request: ${m.replace(/^\d{3} /, '').slice(0, 180)}`;
   } else {
     if (/#10|#200|permission|not authorized|\(#100\).*metric/i.test(m)) {
       return platform === 'instagram'
@@ -113,14 +118,26 @@ async function youtubeReport(env, acc, r) {
   out.lifetime = { views: num(st.viewCount), posts: num(st.videoCount) };
   await snapshot(env, acc, out.followers, out.lifetime.views, out.lifetime.posts);
 
+  const created = (ch.items?.[0]?.snippet?.publishedAt || '2005-04-23').slice(0, 10);
   const jobs = await Promise.allSettled([
     yt(env, token, 'v2/reports', { ...base, metrics: 'views,estimatedMinutesWatched,subscribersGained,subscribersLost,likes,comments,shares', dimensions: 'day', sort: 'day' }),
     yt(env, token, 'v2/reports', { ids: 'channel==MINE', startDate: ymd(r.prevStart), endDate: ymd(r.prevEnd - DAY), metrics: 'views,estimatedMinutesWatched,subscribersGained,subscribersLost,likes,comments,shares' }),
     yt(env, token, 'v2/reports', { ...base, metrics: 'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained', dimensions: 'video', sort: '-views', maxResults: '10' }),
     yt(env, token, 'v2/reports', { ...base, metrics: 'views', dimensions: 'country', sort: '-views', maxResults: '8' }),
     yt(env, token, 'v2/reports', { ...base, metrics: 'views', dimensions: 'insightTrafficSourceType', sort: '-views' }),
+    yt(env, token, 'v2/reports', { ids: 'channel==MINE', startDate: created, endDate: ymd(r.end), metrics: 'subscribersGained,subscribersLost' }),
   ]);
-  const [daily, prev, top, countries, traffic] = jobs;
+  const [daily, prev, top, countries, traffic, lifetime] = jobs;
+  if (lifetime.status === 'fulfilled') {
+    const l = rowsToObjects(lifetime.value)[0];
+    const exact = l ? num(l.subscribersGained) - num(l.subscribersLost) : null;
+    // Use the exact figure when it agrees with YouTube's rounded public count (it trails by the 1-2 day data lag)
+    if (exact != null && out.followers != null && Math.abs(exact - out.followers) <= Math.max(10, out.followers * 0.01)) {
+      out.followersRounded = out.followers;
+      out.followers = Math.max(exact, 0);
+      await snapshot(env, acc, out.followers, out.lifetime.views, out.lifetime.posts);
+    }
+  }
   const fail = jobs.find((j) => j.status === 'rejected');
   if (fail) out.errors.push(friendlyError('youtube', fail.reason));
 
@@ -131,6 +148,7 @@ async function youtubeReport(env, acc, r) {
       engagements: num(d.likes) + num(d.comments) + num(d.shares),
     }));
     out.totals = sumTotals(out.daily);
+    out.dataThrough = out.daily.at(-1)?.date || null; // YouTube Analytics lags 1-3 days
   }
   if (prev.status === 'fulfilled') {
     const p = rowsToObjects(prev.value)[0] || {};
@@ -435,7 +453,7 @@ export async function overview(env, { days = 28, platform = 'all', fresh = false
     queued,
     pending,
     days, platform, dates,
-    accounts: scoped.map((x) => ({ ...x.account, followers: x.followers, followersPrev: x.followersPrev, totals: x.totals, prevTotals: x.prevTotals, errors: x.errors })),
+    accounts: scoped.map((x) => ({ ...x.account, followers: x.followers, followersRounded: x.followersRounded ?? null, dataThrough: x.dataThrough ?? null, followersPrev: x.followersPrev, totals: x.totals, prevTotals: x.prevTotals, errors: x.errors })),
     kpis, road, series, top, audience, history,
   };
   result.insights = buildInsights(result, scoped);

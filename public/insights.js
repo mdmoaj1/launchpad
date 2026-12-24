@@ -176,7 +176,9 @@ export function mountInsights({ api, toast, setTab }) {
     const ago = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
     const span = o.dates[0] ? `${new Date(o.dates[0]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} to ${new Date(o.dates.at(-1)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. ` : '';
     const waiting = o.pending?.length || 0;
-    $('#insUpdated', root).textContent = `${span}Updated ${ago}. Refreshes automatically every ${o.refreshEveryHours || 6} hours.${waiting ? ` ${waiting} account${waiting > 1 ? 's are' : ' is'} still loading in the background; this page updates by itself.` : ''}`;
+    const ytThrough = o.accounts.map((a) => a.dataThrough).filter(Boolean).sort()[0];
+    const lagNote = ytThrough ? ` YouTube numbers are final through ${new Date(ytThrough + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}.` : '';
+    $('#insUpdated', root).textContent = `${span}Updated ${ago}. Refreshes automatically every ${o.refreshEveryHours || 6} hours.${lagNote}${waiting ? ` ${waiting} account${waiting > 1 ? 's are' : ' is'} still loading in the background; this page updates by itself.` : ''}`;
 
     if (!o.accounts.length) {
       body.innerHTML = `<div class="panel onboarding"><h2>No accounts in Insights</h2><p class="muted">Connect your YouTube, Facebook and Instagram accounts, or turn on Analytics for them in Settings.</p><div class="ob-actions"><button class="btn primary" data-goto="accounts">Connect accounts</button><button class="btn" data-goto="settings">Open Settings</button></div></div>`;
