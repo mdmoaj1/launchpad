@@ -146,7 +146,7 @@ async function runTool(env, name, args = {}) {
       return {
         period: `${o.dates[0]} to ${o.dates.at(-1)} (${days} days)`,
         totals: o.kpis,
-        accounts: o.accounts.map((a) => ({ name: a.name, platform: a.platform, followers: a.followers, dataThrough: a.dataThrough || undefined, period: a.totals, previousPeriod: a.prevTotals, problems: a.errors })),
+        accounts: o.accounts.map((a) => ({ name: a.name, platform: a.platform, followers: a.followers, dataThrough: a.dataThrough || undefined, period: a.totals, previousPeriod: a.prevTotals, problems: a.errors, notes: a.notes })),
         roadToMillion: roadText(o.road),
         findings: o.insights.map((i) => i.text),
       };

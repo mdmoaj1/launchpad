@@ -252,15 +252,17 @@ async function facebookReport(env, acc, r) {
 
   const metrics = { views: 'page_media_view', engagements: 'page_post_engagements', newFollowers: 'page_daily_follows_unique' };
   const series = {}, prevSeries = {};
+  // Each metric and each period stands alone: one refused metric must not blank the others.
+  const failed = [];
   for (const [k, metric] of Object.entries(metrics)) {
-    try {
-      series[k] = await metaDailySeries(env, page, token, metric, r.start, r.end);
-      prevSeries[k] = await metaDailySeries(env, page, token, metric, r.prevStart, r.prevEnd);
-    } catch (e) {
-      series[k] = null;
-      if (!out.errors.length) out.errors.push(friendlyError('facebook', e));
-    }
+    try { series[k] = await metaDailySeries(env, page, token, metric, r.start, r.end); }
+    catch (e) { series[k] = null; failed.push([metric, e]); }
+    try { prevSeries[k] = await metaDailySeries(env, page, token, metric, r.prevStart, r.prevEnd); }
+    catch { prevSeries[k] = null; }
   }
+  // Only report a problem when nothing came back; name the metric Meta refused.
+  if (failed.length === Object.keys(metrics).length) out.errors.push(friendlyError('facebook', failed[0][1]));
+  else if (failed.length) out.notes = failed.map(([m, e]) => `${m}: ${String(e?.message || e).replace(/^\d{3} /, '').slice(0, 160)}`);
   out.daily = mergeDaily(r, series);
   out.totals = sumTotals(out.daily);
   out.prevTotals = Object.fromEntries(Object.entries(prevSeries).map(([k, m]) => [k, Object.values(m || {}).reduce((a, b) => a + b, 0)]));
@@ -455,7 +457,7 @@ export async function overview(env, { days = 28, platform = 'all', fresh = false
     queued,
     pending,
     days, platform, dates,
-    accounts: scoped.map((x) => ({ ...x.account, followers: x.followers, followersRounded: x.followersRounded ?? null, dataThrough: x.dataThrough ?? null, followersPrev: x.followersPrev, totals: x.totals, prevTotals: x.prevTotals, errors: x.errors })),
+    accounts: scoped.map((x) => ({ ...x.account, followers: x.followers, followersRounded: x.followersRounded ?? null, dataThrough: x.dataThrough ?? null, followersPrev: x.followersPrev, totals: x.totals, prevTotals: x.prevTotals, errors: x.errors, notes: x.notes || undefined })),
     kpis, road, series, top, audience, history,
   };
   result.insights = buildInsights(result, scoped);
