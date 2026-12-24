@@ -761,7 +761,7 @@ function renderPosts() {
     const due = p.scheduled_at <= Date.now();
     const targets = p.targets.map((t) => {
       const fmt = shortLabel(FORMAT_LABEL[`${t.platform}:${t.format}`] || t.format);
-      const inner = `<span class="pbadge ${t.platform}">${PLATFORM[t.platform].short}</span>${esc(fmt)} <span class="st">${TARGET_TEXT[t.status] || t.status}</span>`;
+      const inner = `<span class="pbadge ${t.platform}">${PLATFORM[t.platform].short}</span>${esc(fmt)} <span class="st">${t.progress != null && t.status !== 'published' ? `uploading ${t.progress}%` : TARGET_TEXT[t.status] || t.status}</span>`;
       return t.remote_url
         ? `<a class="qt ${t.status}" href="${esc(t.remote_url)}" target="_blank" rel="noopener" title="${esc(t.account_name || '')}">${inner}</a>`
         : `<span class="qt ${t.status} ${due ? 'due' : ''}" title="${esc(t.account_name || '')}">${inner}</span>`;

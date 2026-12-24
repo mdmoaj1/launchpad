@@ -72,14 +72,19 @@ export async function listPosts(request, env) {
 
   const ids = posts.map((p) => p.id);
   const { results: targets } = await env.DB.prepare(
-    `SELECT t.id, t.post_id, t.account_id, t.platform, t.format, t.status, t.remote_url, t.error, t.attempts, t.updated_at,
+    `SELECT t.id, t.post_id, t.account_id, t.platform, t.format, t.status, t.remote_url, t.error, t.attempts, t.updated_at, t.state,
             a.name AS account_name, a.avatar AS account_avatar
        FROM targets t LEFT JOIN accounts a ON a.id = t.account_id
       WHERE t.post_id IN (${ids.map(() => '?').join(',')})`
   ).bind(...ids).all();
 
   const byPost = {};
-  for (const t of targets) (byPost[t.post_id] ||= []).push(t);
+  for (const t of targets) {
+    // Upload progress for pieces still being sent; the raw state stays on the server
+    try { const yt = JSON.parse(t.state || '{}').yt; t.progress = yt?.size ? Math.floor((yt.offset / yt.size) * 100) : null; } catch { t.progress = null; }
+    delete t.state;
+    (byPost[t.post_id] ||= []).push(t);
+  }
 
   const out = [];
   for (const p of posts) {
