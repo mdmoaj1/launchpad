@@ -4,7 +4,7 @@ import { googleAccessToken, graphBase } from './oauth.js';
 import { err, json } from './util.js';
 
 const NEED = {
-  facebook: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'read_insights'],
+  facebook: ['pages_show_list', 'pages_read_engagement', 'pages_read_user_content', 'pages_manage_posts', 'read_insights'],
   instagram: ['instagram_basic', 'instagram_content_publish', 'instagram_manage_insights'],
   youtube: ['youtube.upload', 'youtube.readonly', 'yt-analytics.readonly', 'drive.file'],
 };
@@ -54,6 +54,7 @@ export async function checkAccess(env, id) {
       out.tests.push(await test('Page insights: views (page_media_view)', () => getJson(`${g}/${acc.external_id}/insights?metric=page_media_view&period=day&since=${since}&until=${until}&access_token=${t}`)));
       out.tests.push(await test('Page insights: engagement (page_post_engagements)', () => getJson(`${g}/${acc.external_id}/insights?metric=page_post_engagements&period=day&since=${since}&until=${until}&access_token=${t}`)));
       out.tests.push(await test('Page insights: new follows (page_daily_follows_unique)', () => getJson(`${g}/${acc.external_id}/insights?metric=page_daily_follows_unique&period=day&since=${since}&until=${until}&access_token=${t}`)));
+      out.tests.push(await test('Top posts (pages_read_user_content)', () => getJson(`${g}/${acc.external_id}/posts?fields=id&limit=1&access_token=${t}`)));
     } else {
       out.tests.push(await test('Read account', () => getJson(`${g}/${acc.external_id}?fields=followers_count&access_token=${t}`)));
       out.tests.push(await test('Account insights: reach', () => getJson(`${g}/${acc.external_id}/insights?metric=reach&period=day&since=${since}&until=${until}&access_token=${t}`)));

@@ -82,7 +82,8 @@ function friendlyError(platform, e) {
     const raw = m.replace(/^\d{3} /, '').slice(0, 200);
     if (/\(#100\).*(metric|valid insights)/i.test(m)) return `Meta rejected an insights metric: "${raw}"`;
     if (/\(#10\)|\(#200\)|#10\b|#200\b|permission|not authorized|read_insights|instagram_manage_insights/i.test(m)) {
-      const need = platform === 'instagram' ? 'instagram_manage_insights' : 'read_insights';
+      const named = m.match(/'(pages_[a-z_]+|instagram_[a-z_]+|read_insights|business_management)'/);
+      const need = named ? named[1] : platform === 'instagram' ? 'instagram_manage_insights' : 'read_insights';
       return `This login doesn't include the ${need} permission. Add it to your Meta app, then make a NEW token (or reconnect): an old token never gains new permissions. Use Check access in Accounts to see what it has. Meta says: "${raw}"`;
     }
     if (/session has expired|Error validating access token|OAuthException.*190|\(#190\)/i.test(m)) return `This login has expired or was revoked. Reconnect Facebook + Instagram. Meta says: "${raw}"`;
@@ -281,7 +282,11 @@ async function facebookReport(env, acc, r) {
       };
     }).sort((a, b) => b.engagements - a.engagements).slice(0, 10);
   } catch (e) {
-    if (!out.errors.length) out.errors.push(friendlyError('facebook', e));
+    // Top posts need an extra permission; the numbers above still work without it
+    const m = String(e?.message || e);
+    out.notes = [...(out.notes || []), /pages_read_user_content|Page Public Content Access/i.test(m)
+      ? 'Top posts need the pages_read_user_content permission. Add it to your Meta app and to a new token to see your best Facebook posts.'
+      : `Couldn't load top posts: ${m.replace(/^\d{3} /, '').slice(0, 160)}`];
   }
   return out;
 }
@@ -553,6 +558,7 @@ function buildInsights(o, scoped) {
     if (o.road.perDay < need.perDay) out.push({ kind: 'goal', text: `To reach 1M in a year you need about ${need.perDay.toLocaleString('en-US')} new followers a day. You're at ${Math.max(0, Math.round(o.road.perDay)).toLocaleString('en-US')}.` });
   }
   for (const s of scoped) for (const e of s.errors) out.push({ kind: 'warn', text: `${s.account.name}: ${e}` });
+  for (const s of scoped) for (const n of s.notes || []) out.push({ kind: 'info', text: `${s.account.name}: ${n}` });
   return out;
 }
 const fmtSigned = (n) => (n == null ? 'n/a' : `${n >= 0 ? '+' : ''}${Math.round(n).toLocaleString('en-US')}`);
