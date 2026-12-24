@@ -853,3 +853,15 @@ body.noscroll { overflow: hidden; }
   .panel .dtable-wrap { margin: 0 -18px; }
   .panel.flush .dtable-wrap { margin: 0; }
 }
+
+/* Check access */
+.acct-actions { display: flex; gap: 14px; flex: none; }
+.check-out { background: var(--soft); border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 10px 12px; margin: 0 0 10px 46px; }
+.check-out p { margin: 0 0 6px; }
+.bad-text { color: var(--bad); } .ok-text { color: var(--ok); }
+.checklist { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.checklist li { display: grid; grid-template-columns: 52px 1fr; gap: 2px 8px; }
+.checklist li b { font-size: 12px; }
+.checklist li.ok b { color: var(--ok); } .checklist li.bad b { color: var(--bad); }
+.checklist li span { grid-column: 2; color: var(--muted); font-size: 12.5px; word-break: break-word; }
+@media (max-width: 640px) { .check-out { margin-left: 0; } .acct { flex-wrap: wrap; } .acct-actions { width: 100%; padding-left: 46px; } }

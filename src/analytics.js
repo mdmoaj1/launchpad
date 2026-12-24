@@ -79,11 +79,13 @@ function friendlyError(platform, e) {
     if (/insufficient.*scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(m)) return 'Reconnect YouTube in Accounts so LaunchPad can read analytics (Google needs your OK for the analytics permission).';
     if (/forbidden|403/i.test(m)) return `YouTube refused the analytics request: ${m.replace(/^\d{3} /, '').slice(0, 180)}`;
   } else {
-    if (/#10|#200|permission|not authorized|\(#100\).*metric/i.test(m)) {
-      return platform === 'instagram'
-        ? 'Add the instagram_manage_insights permission to your Meta app and reconnect Facebook + Instagram.'
-        : 'Add the read_insights permission to your Meta app and reconnect Facebook + Instagram.';
+    const raw = m.replace(/^\d{3} /, '').slice(0, 200);
+    if (/\(#100\).*(metric|valid insights)/i.test(m)) return `Meta rejected an insights metric: "${raw}"`;
+    if (/\(#10\)|\(#200\)|#10\b|#200\b|permission|not authorized|read_insights|instagram_manage_insights/i.test(m)) {
+      const need = platform === 'instagram' ? 'instagram_manage_insights' : 'read_insights';
+      return `This login doesn't include the ${need} permission. Add it to your Meta app, then make a NEW token (or reconnect): an old token never gains new permissions. Use Check access in Accounts to see what it has. Meta says: "${raw}"`;
     }
+    if (/session has expired|Error validating access token|OAuthException.*190|\(#190\)/i.test(m)) return `This login has expired or was revoked. Reconnect Facebook + Instagram. Meta says: "${raw}"`;
     if (/fewer than 100/i.test(m)) return 'Instagram only shares some insights after the account reaches 100 followers.';
   }
   return m.replace(/^\d{3} /, '').slice(0, 220);
@@ -484,12 +486,12 @@ function roadToMillion(total, perDay) {
   const left = Math.max(0, MILLION - total);
   const milestones = [1_000, 10_000, 100_000, MILLION].map((m) => ({
     at: m, reached: total >= m,
-    eta: total >= m || !perDay || perDay <= 0 ? null : now() + ((m - total) / perDay) * DAY,
+    eta: total >= m || !perDay || perDay <= 0 || (m - total) / perDay > 50 * 365 ? null : now() + ((m - total) / perDay) * DAY,
   }));
   const targets = [6, 12, 24].map((months) => ({ months, perDay: Math.ceil(left / (months * 30.44)) }));
   return {
     total, left, perDay, progress: total / MILLION,
-    eta: perDay > 0 ? now() + (left / perDay) * DAY : null,
+    eta: perDay > 0 && left / perDay <= 50 * 365 ? now() + (left / perDay) * DAY : null,
     milestones, targets,
   };
 }

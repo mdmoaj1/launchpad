@@ -1,5 +1,6 @@
 import { aiWrite } from './ai.js';
 import { brandsApi } from './brands.js';
+import { checkAccess } from './check.js';
 import { ytStudio } from './ytstudio.js';
 import { dailySnapshots, ensureAnalyticsTables, overview, refreshStaleReports } from './analytics.js';
 import { handleMcp, insightsAdvice, mcpCreateKey, mcpRevokeKey, mcpStatus } from './mcp.js';
@@ -61,6 +62,8 @@ async function route(request, env) {
   }
   if (p === '/api/insights/advice' && m === 'POST') return insightsAdvice(request, env);
   if (p === '/api/brands') return brandsApi(request, env);
+  const ck = p.match(/^\/api\/accounts\/([^/]+)\/check$/);
+  if (ck && m === 'GET') return checkAccess(env, decodeURIComponent(ck[1]));
   const bm = p.match(/^\/api\/brands\/([^/]+)$/);
   if (bm) return brandsApi(request, env, decodeURIComponent(bm[1]));
   const ys = p.match(/^\/api\/yt\/([^/]+)\/(overview|content|audience|reach)$/);

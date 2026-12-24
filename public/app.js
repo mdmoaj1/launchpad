@@ -949,9 +949,26 @@ function renderAccounts() {
   if (!state.accounts.length) { el.innerHTML = '<p class="muted">Nothing connected yet. Add your accounts to start publishing.</p>'; return; }
   el.innerHTML = state.accounts.map((a) => `<div class="acct">${avatar(a)}
     <span class="who"><b>${esc(a.name)}</b><span>${PLATFORM[a.platform].name}${a.meta?.pageName ? `, via ${esc(a.meta.pageName)}` : ''}${a.meta?.handle ? `, ${esc(a.meta.handle)}` : ''}${a.meta?.hidden ? ', hidden from Publish' : ''}${a.meta?.analytics === false ? ', not in Insights' : ''}</span></span>
-    <button class="linkbtn danger" data-remove="${esc(a.id)}">Disconnect</button></div>`).join('');
+    <span class="acct-actions"><button class="linkbtn" data-check="${esc(a.id)}">Check access</button><button class="linkbtn danger" data-remove="${esc(a.id)}">Disconnect</button></span></div>
+    <div class="check-out hidden" id="chk-${esc(a.id.replace(/[^\w-]/g, '_'))}"></div>`).join('');
 }
 $('#accountList').addEventListener('click', async (e) => {
+  const c = e.target.closest('[data-check]');
+  if (c) {
+    const box = $(`#chk-${c.dataset.check.replace(/[^\w-]/g, '_')}`);
+    box.classList.remove('hidden');
+    box.innerHTML = '<span class="small muted">Checking with the platform…</span>';
+    try {
+      const r = await api(`/api/accounts/${encodeURIComponent(c.dataset.check)}/check`);
+      box.innerHTML = `
+        ${r.scopes ? `<p class="small"><b>Permissions on this login:</b> ${r.scopes.map(esc).join(', ') || 'none'}</p>` : ''}
+        ${r.missing?.length ? `<p class="small bad-text"><b>Missing:</b> ${r.missing.map(esc).join(', ')}. Add ${r.missing.length > 1 ? 'them' : 'it'} to your app, then reconnect or make a new token.</p>` : r.scopes ? '<p class="small ok-text">All needed permissions are there.</p>' : ''}
+        ${r.expires ? `<p class="small muted">Valid: ${r.valid === false ? 'no' : 'yes'}, expires: ${esc(r.expires)}</p>` : ''}
+        ${r.note ? `<p class="small muted">${esc(r.note)}</p>` : ''}
+        <ul class="checklist">${r.tests.map((t) => `<li class="${t.ok ? 'ok' : 'bad'}"><b>${t.ok ? 'Works' : 'Fails'}</b> ${esc(t.name)}${t.error ? `<span>${esc(t.error)}</span>` : ''}</li>`).join('')}</ul>`;
+    } catch (err) { box.innerHTML = `<p class="error-text">${esc(err.message)}</p>`; }
+    return;
+  }
   const b = e.target.closest('[data-remove]'); if (!b) return;
   if (!confirm('Disconnect this account? Scheduled posts to it will fail.')) return;
   try { await api(`/api/accounts/${encodeURIComponent(b.dataset.remove)}`, { method: 'DELETE' }); loadAccounts(); }
