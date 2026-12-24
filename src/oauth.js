@@ -25,6 +25,7 @@ const done = (query) => redirect(`/?${query}#accounts`, [clearState]);
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/youtube.upload',
   'https://www.googleapis.com/auth/youtube.readonly',
+  'https://www.googleapis.com/auth/youtube.force-ssl', // read and reply to comments (comment inbox)
   'https://www.googleapis.com/auth/yt-analytics.readonly', // channel analytics
   'https://www.googleapis.com/auth/drive.file', // only files LaunchPad itself creates
 ];

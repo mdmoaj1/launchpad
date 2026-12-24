@@ -5,7 +5,8 @@ import { overview } from './analytics.js';
 import { getBrands, resolveScope } from './brands.js';
 import { listAccounts } from './db.js';
 import { ytSection } from './ytstudio.js';
-import { growForMcp } from './grow.js';
+import { growForMcp, scopeInfo } from './grow.js';
+import { weeklyReport, winners } from './growplus.js';
 import { err, json, randomId, readJson, requestOrigin } from './util.js';
 
 const enc = new TextEncoder();
@@ -49,6 +50,16 @@ const scopeProp = { type: 'string', description: 'Optional: a brand name or an a
 const channelProp = { type: 'string', description: 'YouTube channel name or account id (see list_accounts). Default: the first connected channel.' };
 
 const TOOLS = [
+  {
+    name: 'get_winners',
+    description: 'Posts from the last 21 days that beat the account\'s typical views (ratio = views / median of that account\'s recent posts of the same format), plus fresh posts at their 24-hour and 72-hour check.',
+    inputSchema: { type: 'object', properties: { scope: { type: 'string', description: 'Optional brand or account name. Default: all accounts.' } } },
+  },
+  {
+    name: 'get_weekly_report',
+    description: 'Weekly growth report for the last 7 days: views, new followers, engagement, per-account numbers, top winners, posting streak against weekly goals, competitor alerts and the moves for next week.',
+    inputSchema: { type: 'object', properties: { scope: { type: 'string', description: 'Optional brand or account name. Default: all accounts.' } } },
+  },
   {
     name: 'get_growth_plan',
     description: 'AI growth plan toward 1M followers for a brand or all accounts: a one-line diagnosis, 3 moves for today, 8 scored video ideas (title, first-10-second hook, format, platforms, evidence, potential 1-100), weekly posting cadence per platform and topics to watch. Built from Google Trends trending searches, breakout videos in the niche and the account\'s own analytics. Cached 12 hours; fresh=true makes a new one.',
@@ -131,6 +142,20 @@ async function runTool(env, name, args = {}) {
   const platform = args.platform || 'all';
   const accountIds = await resolveScope(env, args.scope);
   switch (name) {
+    case 'get_winners':
+    case 'get_weekly_report': {
+      let scope = 'all';
+      if (args.scope) {
+        const sname = String(args.scope).toLowerCase();
+        const b = (await getBrands(env)).find((x) => x.name.toLowerCase() === sname);
+        const a = (await listAccounts(env)).find((x) => x.name?.toLowerCase() === sname);
+        scope = b ? `brand:${b.id}` : a ? `account:${a.id}` : 'all';
+      }
+      if (name === 'get_weekly_report') return weeklyReport(env, scope, { store: false });
+      const w = await winners(env, await scopeInfo(env, scope));
+      const slim = (x) => ({ title: x.title, account: x.account, platform: x.platform, format: x.format, views: x.views, typical: x.typical, timesTypical: x.ratio, ageHours: x.ageHours, url: x.url });
+      return { winners: w.winners.map(slim), freshChecks: w.fresh.map((x) => ({ ...slim(x), checkpoint: x.checkpoint })) };
+    }
     case 'get_growth_plan':
     case 'get_trends':
       return growForMcp(env, name, args);

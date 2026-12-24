@@ -11,6 +11,7 @@ let scope = (() => { try { return JSON.parse(localStorage.getItem('lp.scope')) |
 export const getScope = () => scope;
 export const onScopeChange = (fn) => listeners.add(fn);
 export const getBrandsList = () => brands;
+export const getAccountsList = () => accounts;
 
 /** Account ids in the current scope (null = all). */
 export function scopeAccountIds(s = scope) {

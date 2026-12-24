@@ -22,26 +22,26 @@ export const COUNTRIES = { US: 'United States', IN: 'India', GB: 'United Kingdom
 export const LANGUAGES = { en: 'English', bn: 'Bengali', hi: 'Hindi', de: 'German', es: 'Spanish', fr: 'French', pt: 'Portuguese', ar: 'Arabic' };
 
 // ---------- small storage helpers (shared D1 cache table) ----------
-async function cacheGet(env, key) {
+export async function cacheGet(env, key) {
   const row = await env.DB.prepare('SELECT value, expires FROM cache WHERE key = ?').bind(key).first();
   if (!row) return null;
   try { return { value: JSON.parse(row.value), fresh: row.expires > now() }; } catch { return null; }
 }
-async function cacheSet(env, key, value, ttl) {
+export async function cacheSet(env, key, value, ttl) {
   await env.DB.prepare('INSERT INTO cache (key, value, expires) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires = excluded.expires')
     .bind(key, JSON.stringify(value), now() + ttl).run();
 }
-async function setting(env, key, fallback) {
+export async function setting(env, key, fallback) {
   const row = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
   try { return row?.value ? JSON.parse(row.value) : fallback; } catch { return fallback; }
 }
-async function saveSetting(env, key, value) {
+export async function saveSetting(env, key, value) {
   await env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, JSON.stringify(value)).run();
 }
 
 // ---------- scope + niche ----------
 /** scope string from the app: "all" | "brand:<id>" | "account:<id>" */
-async function scopeInfo(env, scope) {
+export async function scopeInfo(env, scope) {
   const accounts = await listAccounts(env);
   const s = String(scope || 'all');
   if (s.startsWith('brand:')) {
@@ -62,7 +62,7 @@ async function scopeInfo(env, scope) {
 }
 
 const DEFAULT_NICHE = { keywords: [], countries: ['US'], language: 'en', about: '' };
-async function getNiche(env, key) {
+export async function getNiche(env, key) {
   const own = await setting(env, `niche:${key}`, null);
   if (own) return { ...DEFAULT_NICHE, ...own, inherited: false };
   const all = key !== 'all' ? await setting(env, 'niche:all', null) : null;
@@ -144,7 +144,7 @@ export function parseTrendsRss(xml) {
   return items.filter((i) => i.title);
 }
 
-async function trendingNow(env, geo) {
+export async function trendingNow(env, geo) {
   const key = `gt:${geo}`;
   const c = await cacheGet(env, key);
   if (c?.fresh) return c.value;
@@ -184,7 +184,7 @@ export async function trendsApi(request, env) {
 // ---------- YouTube: breakout videos in your niche ----------
 const isoDur = (d) => { const m = String(d || '').match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/) || []; return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0); };
 
-async function breakouts(env, info, niche, fresh = false) {
+export async function breakouts(env, info, niche, fresh = false) {
   const key = `gb:${info.key}`;
   const c = await cacheGet(env, key);
   if (c?.fresh && !fresh) return c.value;
@@ -220,6 +220,8 @@ async function breakouts(env, info, niche, fresh = false) {
         url: `https://www.youtube.com/${dur <= 180 ? 'shorts/' : 'watch?v='}${v.id}`,
         published: v.snippet.publishedAt, views, likes: +v.statistics.likeCount || 0, comments: +v.statistics.commentCount || 0,
         format: dur <= 180 ? 'Short' : 'Video', durationSec: dur, keyword: found.get(v.id),
+        tags: (v.snippet.tags || []).slice(0, 25),
+        hashtags: [...new Set((String(v.snippet.description || '') + ' ' + v.snippet.title).match(/#[\p{L}\p{N}_]+/gu) || [])].slice(0, 15),
         viewsPerHour: Math.round(views / hours),
         outlier: subs ? +(views / Math.max(subs, 500)).toFixed(1) : null,
       };

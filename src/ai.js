@@ -70,7 +70,7 @@ export async function groqJson(env, system, prompt, { maxTokens = 1200, temperat
       return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
     } catch (e) {
       lastError = e;
-      if (!(e.status === 404 || /model/i.test(e.message))) break;
+      if (!(e.status === 404 || e.status === 413 || e.status === 429 || /model|rate limit|too large|tokens per minute/i.test(e.message))) break;
     }
   }
   throw lastError;
@@ -109,4 +109,24 @@ export async function aiWrite(request, env) {
     hashtags: (out.hashtags || []).map((h) => '#' + String(h).replace(/^#+/, '').replace(/\s+/g, '')).filter((h) => h.length > 1).slice(0, 10),
     tags: (out.tags || []).map((t) => String(t).replace(/^#/, '').trim()).filter(Boolean).slice(0, 15),
   });
+}
+
+/** Plain-text chat completion (for the AI chat). Falls back to other models when one is retired or rate limited. */
+export async function groqChat(env, messages, { maxTokens = 1200, temperature = 0.5 } = {}) {
+  if (!env.GROQ_API_KEY) throw Object.assign(new Error('Add the GROQ_API_KEY secret in Cloudflare to use the AI chat.'), { status: 400 });
+  const models = [...new Set([env.GROQ_MODEL, ...FALLBACK_MODELS].filter(Boolean))];
+  let lastError;
+  for (const model of models) {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model, messages, temperature, max_completion_tokens: maxTokens }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) return String(data.choices?.[0]?.message?.content || '').trim();
+    lastError = Object.assign(new Error(data.error?.message || `Groq error ${res.status}`), { status: res.status, code: data.error?.code });
+    // Try the next model when this one is gone, too small for the request, or rate limited
+    if (!(res.status === 404 || res.status === 413 || res.status === 429 || /model|rate limit|too large|tokens per minute/i.test(lastError.message))) break;
+  }
+  throw lastError;
 }

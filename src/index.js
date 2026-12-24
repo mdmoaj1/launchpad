@@ -2,6 +2,9 @@ import { aiWrite } from './ai.js';
 import { brandsApi } from './brands.js';
 import { checkAccess } from './check.js';
 import { breakoutsApi, ideasApi, nicheApi, nicheSuggest, planApi, trendsApi } from './grow.js';
+import { calendarApi, competitorsApi, goalsApi, keywordsApi, mondayReports, reportApi, repostApi, rhythmApi, scriptApi, winnersApi } from './growplus.js';
+import { draftsApi, inboxApi, replyApi } from './comments.js';
+import { chatApi } from './chat.js';
 import { ytStudio } from './ytstudio.js';
 import { dailySnapshots, ensureAnalyticsTables, overview, refreshStaleReports } from './analytics.js';
 import { handleMcp, insightsAdvice, mcpCreateKey, mcpRevokeKey, mcpStatus } from './mcp.js';
@@ -69,6 +72,23 @@ async function route(request, env) {
   if (p === '/api/grow/breakouts' && m === 'GET') return breakoutsApi(request, env);
   if (p === '/api/grow/plan' && m === 'GET') return planApi(request, env);
   if (p === '/api/grow/ideas') return ideasApi(request, env);
+  if (p === '/api/grow/winners' && m === 'GET') return winnersApi(request, env);
+  if (p === '/api/grow/repost' && m === 'POST') return repostApi(request, env);
+  if (p === '/api/grow/rhythm' && m === 'GET') return rhythmApi(request, env);
+  if (p === '/api/grow/goals' && m === 'POST') return goalsApi(request, env);
+  if (p === '/api/grow/calendar' && (m === 'GET' || m === 'POST')) return calendarApi(request, env);
+  const gcal = p.match(/^\/api\/grow\/calendar\/([\w-]+)$/);
+  if (gcal) return calendarApi(request, env, gcal[1]);
+  if (p === '/api/grow/script' && m === 'POST') return scriptApi(request, env);
+  if (p === '/api/grow/competitors' && (m === 'GET' || m === 'POST')) return competitorsApi(request, env);
+  const gcomp = p.match(/^\/api\/grow\/competitors\/([\w-]+)$/);
+  if (gcomp && m === 'DELETE') return competitorsApi(request, env, gcomp[1]);
+  if (p === '/api/grow/keywords' && m === 'GET') return keywordsApi(request, env);
+  if (p === '/api/grow/report' && m === 'GET') return reportApi(request, env);
+  if (p === '/api/inbox' && m === 'GET') return inboxApi(request, env);
+  if (p === '/api/inbox/drafts' && m === 'POST') return draftsApi(request, env);
+  if (p === '/api/inbox/reply' && m === 'POST') return replyApi(request, env);
+  if (p === '/api/chat' && m === 'POST') return chatApi(request, env);
   const gi = p.match(/^\/api\/grow\/ideas\/([\w-]+)$/);
   if (gi) return ideasApi(request, env, gi[1]);
   const ck = p.match(/^\/api\/accounts\/([^/]+)\/check$/);
@@ -145,6 +165,9 @@ export default {
       try { published = await runScheduler(env); } catch (e) { console.error('scheduler:', e); }
       if (published) return; // publishing used this run's request budget
       if (minute % 15 === 5) { try { await dailySnapshots(env); } catch (e) { console.error('snapshots:', e); } return; }
+      // Monday 03:30 UTC (9:00 in India, 22:30 Sunday in New York): weekly growth reports
+      const t = new Date(_event.scheduledTime);
+      if (t.getUTCDay() === 1 && t.getUTCHours() === 3 && minute === 30) { try { await mondayReports(env); } catch (e) { console.error('weekly report:', e); } return; }
       // Refresh stored analytics: one report per minute (each needs up to ~20 outside requests)
       try { await refreshStaleReports(env, 1); } catch (e) { console.error('analytics refresh:', e); }
     })());

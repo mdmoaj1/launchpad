@@ -1,5 +1,6 @@
 import { mountInsights } from './insights.js';
 import { mountGrow } from './grow.js';
+import { mountChat } from './chat.js';
 import { getBrandsList, getScope, mountScope, onScopeChange, scopeAccountIds, setScopeData } from './scope.js';
 // LaunchPad dashboard (no build step)
 const $ = (s, el = document) => el.querySelector(s);
@@ -36,6 +37,7 @@ const store = {
 
 let insights = null;
 let grow = null;
+let chat = null;
 let brands = [];
 const state = {
   accounts: [],
@@ -134,6 +136,7 @@ function setTab(name) {
   if (name === 'settings') { loadAccounts(); loadMcp(); } else mcpCreated = null;
   if (name === 'insights' && insights) insights.load();
   if (name === 'grow' && grow) grow.load();
+  if (name === 'chat' && chat) chat.load();
   window.scrollTo({ top: 0 });
 }
 document.addEventListener('click', (e) => {
@@ -1056,8 +1059,9 @@ async function loadMcp(justCreated) {
 // ---------------- Grow → Publish ----------------
 function useIdea(i) {
   setType(i.format === 'long' ? 'long' : 'short');
+  if (i.scheduledAt && i.scheduledAt > Date.now()) { setWhen('later'); $('#when').value = toInputValue(i.scheduledAt); updateWhenInfo(); updateSubmit(); }
   $('#title').value = String(i.title || '').slice(0, 100);
-  $('#caption').value = i.hook || '';
+  $('#caption').value = i.caption || i.hook || '';
   $('#aiTopic').value = [i.title, i.angle, i.hook ? `Opening line: ${i.hook}` : ''].filter(Boolean).join('\n').slice(0, 2000);
   updateCounts();
   setTab('compose');
@@ -1078,6 +1082,7 @@ async function boot() {
     mountScope({ goto: setTab });
     insights = mountInsights({ api, toast, setTab });
     grow = mountGrow({ api, toast, useIdea });
+    chat = mountChat({ api, toast });
   }
   quickTimes();
   ytSummary();
@@ -1089,7 +1094,7 @@ async function boot() {
   setTab(TABS.includes(tab) ? tab : 'insights');
 }
 
-const TABS = ['insights', 'grow', 'compose', 'queue', 'accounts', 'settings'];
+const TABS = ['insights', 'grow', 'chat', 'compose', 'queue', 'accounts', 'settings'];
 window.addEventListener('hashchange', () => {
   const t = location.hash.slice(1);
   if (TABS.includes(t) && $(`#tab-${t}`).classList.contains('hidden') && !$('#app').classList.contains('hidden')) setTab(t);

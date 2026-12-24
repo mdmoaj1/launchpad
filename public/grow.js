@@ -1,6 +1,7 @@
 // Grow page: today's moves, scored AI ideas, breakout videos in your niche, Google trending searches.
 import { fmtCompact } from './charts.js';
 import { getScope, onScopeChange, scopeLabel } from './scope.js';
+import { makePanels } from './growplus.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -13,11 +14,27 @@ const ago = (ts) => {
   if (h < 24) return `${Math.round(h)} h ago`;
   return `${Math.round(h / 24)} d ago`;
 };
+const TABS = [['plan', 'Plan'], ['winners', 'Winners'], ['calendar', 'Calendar'], ['scripts', 'Scripts'], ['competitors', 'Competitors'], ['comments', 'Comments'], ['keywords', 'Keywords'], ['report', 'Report']];
 const scopeKey = (s = getScope()) => (s.type === 'brand' ? `brand:${s.id}` : s.type === 'account' ? `account:${s.id}` : 'all');
 
 export function mountGrow({ api, toast, useIdea }) {
   const root = $('#tab-grow');
-  const st = { plan: null, trends: null, breakouts: null, niche: null, meta: null, ideas: [], editing: false, loading: false, geo: null };
+  const st = { plan: null, trends: null, breakouts: null, niche: null, meta: null, ideas: [], editing: false, loading: false, geo: null,
+    tab: (() => { try { return localStorage.getItem('lp.growTab') || 'plan'; } catch { return 'plan'; } })() };
+  if (!TABS.some(([k]) => k === st.tab)) st.tab = 'plan';
+  const panels = makePanels({
+    api, toast, useIdea, scopeKey: () => scopeKey(),
+    getIdeas: () => st.ideas,
+    refreshIdeas: async () => { try { st.ideas = (await api('/api/grow/ideas')).ideas || []; } catch {} },
+    gotoTab: (tab, prefill) => setTab(tab, prefill),
+  });
+  function setTab(tab, prefill) {
+    st.tab = tab;
+    try { localStorage.setItem('lp.growTab', tab); } catch {}
+    render();
+    if (tab !== 'plan') panels[tab]($('#growPanel', root), prefill);
+    window.scrollTo({ top: 0 });
+  }
 
   async function load(fresh = false) {
     const scope = scopeKey();
@@ -27,6 +44,8 @@ export function mountGrow({ api, toast, useIdea }) {
       const n = await api(`/api/grow/niche?scope=${encodeURIComponent(scope)}`);
       st.niche = n.niche; st.meta = n;
       if (!n.niche.keywords.length) { st.editing = true; st.plan = null; st.loading = false; render(); return; }
+      // Other sub-pages don't need the plan: show them right away and keep building the plan in the background
+      if (st.tab !== 'plan') { root.dataset.tab = ''; setTab(st.tab); }
       // Plan first: it fills the trend and breakout caches, so the next calls are instant and YouTube is searched once
       const plan = await api(`/api/grow/plan?scope=${encodeURIComponent(scope)}${fresh ? '&fresh=1' : ''}`).catch((e) => ({ error: e.message }));
       const [trends, br, ideas] = await Promise.all([
@@ -102,6 +121,7 @@ export function mountGrow({ api, toast, useIdea }) {
           </div>
           <div class="idea-actions">
             <button class="btn primary sm" data-use="${esc(i.id)}" type="button">Use this idea</button>
+            <button class="btn sm" data-script="${esc(i.id)}" type="button">${i.script ? 'See script' : 'Write script'}</button>
             ${saved
               ? `<select class="sm-select" data-status="${esc(i.id)}" aria-label="Status">${['saved', 'making', 'posted'].map((s) => `<option value="${s}" ${i.status === s ? 'selected' : ''}>${s === 'saved' ? 'Saved' : s === 'making' ? 'Making it' : 'Posted'}</option>`).join('')}</select>
                  <button class="linkbtn danger" data-del="${esc(i.id)}" type="button">Remove</button>`
@@ -173,12 +193,21 @@ export function mountGrow({ api, toast, useIdea }) {
         ${n?.keywords?.length && !st.editing ? `<button class="btn" id="growFresh" type="button" ${st.loading ? 'disabled' : ''}>${st.loading ? 'Thinking…' : 'New ideas'}</button>` : ''}
       </div>`;
     if (st.editing || (n && !n.keywords.length)) { root.innerHTML = head + nicheForm(); bindNiche(); return; }
-    if (st.loading && !p) {
+    const bar = `<nav class="gtabs" aria-label="Grow sections">${TABS.map(([k, l]) => `<button type="button" data-gtab="${k}" class="${st.tab === k ? 'active' : ''}" aria-current="${st.tab === k ? 'page' : 'false'}">${l}</button>`).join('')}</nav>`;
+    if (st.tab !== 'plan') {
+      const keep = $('#growPanel', root);
+      if (keep && root.dataset.tab === st.tab) return; // the sub-page manages itself
+      root.innerHTML = head.replace(/<button class="btn" id="growFresh"[^]*?<\/button>/, '') + bar + '<div id="growPanel" class="gpanel"></div>';
+      root.dataset.tab = st.tab;
+      return;
+    }
+    root.dataset.tab = 'plan';
+    if (st.loading && !p && st.tab === 'plan') {
       root.innerHTML = head + `<div class="grow-loading"><div class="skeleton" style="height:150px"></div><div class="skeleton" style="height:220px"></div><p class="small muted">Reading trends, breakout videos and your analytics. The first plan takes about 20 seconds.</p></div>`;
       return;
     }
     const saved = st.ideas.filter((i) => i.scope === scopeKey() || scopeKey() === 'all');
-    root.innerHTML = head + `
+    root.innerHTML = head + bar + `
       ${p?.error ? `<p class="notice">${esc(p.error)}</p>` : ''}
       ${movesHtml(p)}
       ${p?.ideas?.length ? `<section aria-label="Ideas"><div class="sec-head"><h2>Ideas ranked by potential</h2>${p.generatedAt ? `<span class="small muted">Made ${ago(p.generatedAt)}</span>` : ''}</div><div class="ideas">${p.ideas.map((i) => ideaCard(i)).join('')}</div></section>` : ''}
@@ -224,7 +253,9 @@ export function mountGrow({ api, toast, useIdea }) {
   root.addEventListener('click', async (e) => {
     const t = e.target.closest('button');
     if (!t) return;
-    if (t.id === 'nicheEdit') { st.editing = true; render(); return; }
+    if (t.id === 'nicheEdit') { st.editing = true; root.dataset.tab = ''; render(); return; }
+    if (t.dataset.gtab) { root.dataset.tab = ''; setTab(t.dataset.gtab); return; }
+    if (t.dataset.script) { const i = findIdea(t.dataset.script); if (!i) return; const saved = st.ideas.find((x) => x.title === i.title); root.dataset.tab = ''; setTab('scripts', saved?.script ? null : { ...i, ideaId: saved?.id }); if (saved?.script) setTimeout(() => $(`[data-show-script="${saved.id}"]`, root)?.click(), 0); return; }
     if (t.id === 'growFresh') { load(true); return; }
     if (t.dataset.geoTab) { st.geo = t.dataset.geoTab; render(); return; }
     if (t.dataset.use) { const i = findIdea(t.dataset.use); if (i) useIdea(i); return; }
@@ -248,8 +279,11 @@ export function mountGrow({ api, toast, useIdea }) {
   });
 
   let last = null;
-  onScopeChange(() => { if (!root.classList.contains('hidden')) { st.plan = null; st.editing = false; st.geo = null; load(); } else last = null; });
+  onScopeChange(() => { st.plan = null; st.editing = false; st.geo = null; root.dataset.tab = ''; if (!root.classList.contains('hidden')) { last = scopeKey(); load(); } else last = null; });
   return {
-    load() { const k = scopeKey(); if (k !== last || !st.plan) { last = k; load(); } },
+    load() {
+      const k = scopeKey();
+      if (k !== last || !st.plan) { last = k; root.dataset.tab = ''; load(); }
+    },
   };
 }

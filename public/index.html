@@ -41,6 +41,7 @@
       <nav class="nav" id="nav" aria-label="Main">
         <button data-tab="insights" class="active">Insights</button>
         <button data-tab="grow">Grow</button>
+        <button data-tab="chat">Chat</button>
         <button data-tab="compose">Publish</button>
         <button data-tab="queue">Queue <span class="count-badge hidden" data-badge></span></button>
         <button data-tab="accounts">Accounts</button>
@@ -56,6 +57,7 @@
       <!-- ================= Compose ================= -->
       <section id="tab-insights" class="tab insights"></section>
       <section id="tab-grow" class="tab grow hidden"></section>
+      <section id="tab-chat" class="tab hidden"></section>
 
       <section id="tab-compose" class="tab compose hidden">
         <div class="editor">
@@ -227,7 +229,7 @@
 
       <!-- ================= Accounts ================= -->
       <section id="tab-accounts" class="tab hidden">
-        <div class="page-head"><h1>Accounts</h1></div>
+        <div class="page-head"><h1>Accounts</h1><button class="btn sm settings-link" data-goto="settings" type="button">Settings</button></div>
         <div class="panel brands-panel">
           <div class="panel-head"><div><h2>Brands</h2><p class="small muted">Group a brand's YouTube, Facebook and Instagram accounts. Pick a brand in the switcher at the top to see and publish for just that brand.</p></div><button class="btn primary sm" id="brandNew">New brand</button></div>
           <div id="brandSuggest"></div>
@@ -293,6 +295,9 @@
       <button data-tab="grow">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M15 7h6v6" /></svg>Grow
       </button>
+      <button data-tab="chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5z" /></svg>Chat
+      </button>
       <button data-tab="compose">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Publish
       </button>
@@ -301,9 +306,6 @@
       </button>
       <button data-tab="accounts">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20c1.2-3.6 3.9-5.5 7-5.5s5.8 1.9 7 5.5" /></svg>Accounts
-      </button>
-      <button data-tab="settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>Settings
       </button>
     </nav>
   </div>

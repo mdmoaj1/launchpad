@@ -200,3 +200,19 @@ Open **Grow** and set your niche once (or tap **Suggest from my videos**). Set a
 - **Weekly rhythm**: posts per week per platform.
 
 The plan is cached for 12 hours; **New ideas** makes a fresh one. AI tools connected through MCP get two more tools: `get_growth_plan` and `get_trends`.
+
+### Grow sub-pages
+
+- **Winners**: every post from the last 21 days against that account's typical post of the same format, plus 24-hour and 72-hour checks on new posts. Winners posted through LaunchPad can be re-posted to your other accounts in one tap; any winner can become a follow-up script.
+- **Calendar**: posting streak, weekly goals per platform, best time to post (from your own posts once there are enough, in your audience's time zone) and **Autopilot**, which plans the next 7 days and fills the slots with your saved ideas.
+- **Scripts**: narration scripts with a 10-second hook, timed beats, on-screen and sound cues, and a voiceover block to copy into your voice tool.
+- **Competitors**: watch up to 10 YouTube channels per brand; videos doing 2× their usual show up as alerts.
+- **Comments**: unanswered YouTube, Facebook and Instagram comments in one list with AI reply drafts. Nothing is sent until you press Send.
+  - YouTube: reconnect YouTube once so LaunchPad gets the comment permission.
+  - Facebook and Instagram: add `pages_read_user_content`, `pages_manage_engagement` and `instagram_manage_comments` to your Meta app and your access token.
+- **Keywords**: YouTube search suggestions and questions for a topic, plus the tags and hashtags breakout videos in your niche use.
+- **Report**: weekly report every Monday 03:30 UTC (9:00 India time) for all accounts and each brand. Optional: add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` as secrets to get it on Telegram.
+
+## Chat
+
+Pick a brand or a channel and ask anything. The AI only sees that brand's or channel's stored LaunchPad data (analytics, uploads, winners, plan, posts), never other accounts. Each brand and channel keeps its own chat on your device. Groq's free plan allows a few questions a minute.
