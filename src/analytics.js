@@ -370,7 +370,7 @@ export async function accountReport(env, acc, days, live = false) {
 }
 
 /** Everything the Insights page and the MCP tools need. */
-export async function overview(env, { days = 28, platform = 'all', fresh = false, accountIds = null } = {}) {
+export async function overview(env, { days = 28, platform = 'all', fresh = false, accountIds = null, liveLimit = 2 } = {}) {
   await ensureAnalyticsTables(env);
   days = [7, 28, 90].includes(+days) ? +days : 28;
   const accounts = (await listAccounts(env)).filter((a) => a.meta?.analytics !== false && (!accountIds || accountIds.includes(a.id)));
@@ -380,8 +380,7 @@ export async function overview(env, { days = 28, platform = 'all', fresh = false
   }));
   // Stored reports load instantly. At most 2 accounts are fetched live per request (Cloudflare's free plan
   // caps outside requests per request); the rest load in the background job and appear within minutes.
-  const LIVE_LIMIT = 2;
-  let liveLeft = LIVE_LIMIT, queued = 0;
+  let liveLeft = liveLimit, queued = 0;
   if (fresh && full.length) {
     const keys = full.map((a) => `rep:${a.id}:${days}`);
     await env.DB.prepare(`UPDATE cache SET expires = 0 WHERE key IN (${keys.map(() => '?').join(',')})`).bind(...keys).run();

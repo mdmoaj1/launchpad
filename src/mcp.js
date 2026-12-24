@@ -5,6 +5,7 @@ import { overview } from './analytics.js';
 import { getBrands, resolveScope } from './brands.js';
 import { listAccounts } from './db.js';
 import { ytSection } from './ytstudio.js';
+import { growForMcp } from './grow.js';
 import { err, json, randomId, readJson, requestOrigin } from './util.js';
 
 const enc = new TextEncoder();
@@ -48,6 +49,16 @@ const scopeProp = { type: 'string', description: 'Optional: a brand name or an a
 const channelProp = { type: 'string', description: 'YouTube channel name or account id (see list_accounts). Default: the first connected channel.' };
 
 const TOOLS = [
+  {
+    name: 'get_growth_plan',
+    description: 'AI growth plan toward 1M followers for a brand or all accounts: a one-line diagnosis, 3 moves for today, 8 scored video ideas (title, first-10-second hook, format, platforms, evidence, potential 1-100), weekly posting cadence per platform and topics to watch. Built from Google Trends trending searches, breakout videos in the niche and the account\'s own analytics. Cached 12 hours; fresh=true makes a new one.',
+    inputSchema: { type: 'object', properties: { scope: { type: 'string', description: 'Optional brand or account name. Default: all accounts.' }, fresh: { type: 'boolean' } } },
+  },
+  {
+    name: 'get_trends',
+    description: 'What is trending right now for the niche: Google Trends trending searches for the niche\'s countries (with traffic and whether they match the niche keywords) and breakout YouTube videos in the niche from the last 14 days (views, channel size, how many times bigger than the channel, views per hour).',
+    inputSchema: { type: 'object', properties: { scope: { type: 'string', description: 'Optional brand or account name. Default: all accounts.' } } },
+  },
   {
     name: 'list_accounts',
     description: 'All connected YouTube channels, Facebook Pages and Instagram accounts, grouped into brands, with follower counts. Use the names as scope or channel in other tools.',
@@ -120,6 +131,9 @@ async function runTool(env, name, args = {}) {
   const platform = args.platform || 'all';
   const accountIds = await resolveScope(env, args.scope);
   switch (name) {
+    case 'get_growth_plan':
+    case 'get_trends':
+      return growForMcp(env, name, args);
     case 'list_accounts': {
       const [brands, accounts] = await Promise.all([getBrands(env), listAccounts(env)]);
       const o = await overview(env, { days: 28 }).catch(() => null);

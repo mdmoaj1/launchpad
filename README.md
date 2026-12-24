@@ -188,3 +188,15 @@ src/publishers/       youtube.js, facebook.js, instagram.js
 public/               dashboard (HTML/CSS/JS, no build step)
 schema.sql            database tables
 ```
+
+## Grow (trends, breakout videos, AI growth plan)
+
+Open **Grow** and set your niche once (or tap **Suggest from my videos**). Set a niche per brand when your brands cover different topics or languages.
+
+- **Today's moves**: the 3 most useful things to do today, with a one-line diagnosis and your followers-a-day pace against what 1M in 12 months needs.
+- **Ideas ranked by potential**: 8 AI ideas with a title, the exact first-10-second hook, format, platforms, the evidence behind each and a 1–100 potential score. **Use this idea** fills in Publish; **Save** keeps it in your idea bank (Saved, Making it, Posted).
+- **Breaking out in your niche**: videos from the last 14 days with far more views than their channel's size (YouTube search on your first 4 keywords, refreshed every 12 hours: about 400 of your 10,000 daily YouTube quota units).
+- **Trending on Google**: Google Trends "Trending now" for up to 3 countries, with searches that match your niche on top. The official Google Trends API is invite-only, so LaunchPad reads Google's public trending feed (no key needed).
+- **Weekly rhythm**: posts per week per platform.
+
+The plan is cached for 12 hours; **New ideas** makes a fresh one. AI tools connected through MCP get two more tools: `get_growth_plan` and `get_trends`.

@@ -34,7 +34,7 @@ function buildPrompt(b) {
   ].filter(Boolean).join('\n');
 }
 
-async function callGroq(env, model, prompt, system = 'You are a sharp social media copywriter. You always answer with valid JSON only.') {
+async function callGroq(env, model, prompt, system = 'You are a sharp social media copywriter. You always answer with valid JSON only.', maxTokens = 1200, temperature = 0.8) {
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, 'content-type': 'application/json' },
@@ -44,8 +44,8 @@ async function callGroq(env, model, prompt, system = 'You are a sharp social med
         { role: 'system', content: system },
         { role: 'user', content: prompt },
       ],
-      temperature: 0.8,
-      max_completion_tokens: 1200,
+      temperature,
+      max_completion_tokens: maxTokens,
       response_format: { type: 'json_object' },
     }),
   });
@@ -60,13 +60,13 @@ async function callGroq(env, model, prompt, system = 'You are a sharp social med
 }
 
 /** Ask Groq for a JSON object; tries fallback models if one is retired. */
-export async function groqJson(env, system, prompt) {
+export async function groqJson(env, system, prompt, { maxTokens = 1200, temperature = 0.8 } = {}) {
   if (!env.GROQ_API_KEY) throw Object.assign(new Error('Add the GROQ_API_KEY secret in Cloudflare to use AI features.'), { status: 400 });
   const models = [...new Set([env.GROQ_MODEL, ...FALLBACK_MODELS].filter(Boolean))];
   let lastError;
   for (const model of models) {
     try {
-      const text = await callGroq(env, model, prompt, system);
+      const text = await callGroq(env, model, prompt, system, maxTokens, temperature);
       return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
     } catch (e) {
       lastError = e;

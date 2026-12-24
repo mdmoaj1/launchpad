@@ -40,6 +40,7 @@
       </div>
       <nav class="nav" id="nav" aria-label="Main">
         <button data-tab="insights" class="active">Insights</button>
+        <button data-tab="grow">Grow</button>
         <button data-tab="compose">Publish</button>
         <button data-tab="queue">Queue <span class="count-badge hidden" data-badge></span></button>
         <button data-tab="accounts">Accounts</button>
@@ -54,6 +55,7 @@
     <main>
       <!-- ================= Compose ================= -->
       <section id="tab-insights" class="tab insights"></section>
+      <section id="tab-grow" class="tab grow hidden"></section>
 
       <section id="tab-compose" class="tab compose hidden">
         <div class="editor">
@@ -287,6 +289,9 @@
     <nav class="bottom-nav" id="bottomNav" aria-label="Main">
       <button data-tab="insights" class="active">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>Insights
+      </button>
+      <button data-tab="grow">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M15 7h6v6" /></svg>Grow
       </button>
       <button data-tab="compose">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Publish

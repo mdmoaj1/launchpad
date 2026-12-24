@@ -1,4 +1,5 @@
 import { mountInsights } from './insights.js';
+import { mountGrow } from './grow.js';
 import { getBrandsList, getScope, mountScope, onScopeChange, scopeAccountIds, setScopeData } from './scope.js';
 // LaunchPad dashboard (no build step)
 const $ = (s, el = document) => el.querySelector(s);
@@ -34,6 +35,7 @@ const store = {
 };
 
 let insights = null;
+let grow = null;
 let brands = [];
 const state = {
   accounts: [],
@@ -131,6 +133,7 @@ function setTab(name) {
   if (name === 'accounts') { loadAccounts(); loadSetup(); }
   if (name === 'settings') { loadAccounts(); loadMcp(); } else mcpCreated = null;
   if (name === 'insights' && insights) insights.load();
+  if (name === 'grow' && grow) grow.load();
   window.scrollTo({ top: 0 });
 }
 document.addEventListener('click', (e) => {
@@ -1050,6 +1053,17 @@ async function loadMcp(justCreated) {
   } catch (e) { box.innerHTML = `<p class="error-text">${esc(e.message)}</p>`; }
 }
 
+// ---------------- Grow → Publish ----------------
+function useIdea(i) {
+  setType(i.format === 'long' ? 'long' : 'short');
+  $('#title').value = String(i.title || '').slice(0, 100);
+  $('#caption').value = i.hook || '';
+  $('#aiTopic').value = [i.title, i.angle, i.hook ? `Opening line: ${i.hook}` : ''].filter(Boolean).join('\n').slice(0, 2000);
+  updateCounts();
+  setTab('compose');
+  toast('Idea added to Publish. Upload your video, then use AI writing to polish the caption.');
+}
+
 // ---------------- Boot ----------------
 async function boot() {
   try { await api('/api/me'); } catch { return; }
@@ -1060,7 +1074,11 @@ async function boot() {
   if (params.has('connected') || params.has('error')) history.replaceState(null, '', location.pathname + location.hash);
 
   try { const s = await api('/api/status'); state.storage = s.storage || 'drive'; state.aiOn = !!s.ai; } catch {}
-  if (!insights) { mountScope({ goto: setTab }); insights = mountInsights({ api, toast, setTab }); }
+  if (!insights) {
+    mountScope({ goto: setTab });
+    insights = mountInsights({ api, toast, setTab });
+    grow = mountGrow({ api, toast, useIdea });
+  }
   quickTimes();
   ytSummary();
   setType('short');
@@ -1071,7 +1089,7 @@ async function boot() {
   setTab(TABS.includes(tab) ? tab : 'insights');
 }
 
-const TABS = ['insights', 'compose', 'queue', 'accounts', 'settings'];
+const TABS = ['insights', 'grow', 'compose', 'queue', 'accounts', 'settings'];
 window.addEventListener('hashchange', () => {
   const t = location.hash.slice(1);
   if (TABS.includes(t) && $(`#tab-${t}`).classList.contains('hidden') && !$('#app').classList.contains('hidden')) setTab(t);

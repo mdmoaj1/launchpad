@@ -1,6 +1,7 @@
 import { aiWrite } from './ai.js';
 import { brandsApi } from './brands.js';
 import { checkAccess } from './check.js';
+import { breakoutsApi, ideasApi, nicheApi, nicheSuggest, planApi, trendsApi } from './grow.js';
 import { ytStudio } from './ytstudio.js';
 import { dailySnapshots, ensureAnalyticsTables, overview, refreshStaleReports } from './analytics.js';
 import { handleMcp, insightsAdvice, mcpCreateKey, mcpRevokeKey, mcpStatus } from './mcp.js';
@@ -62,6 +63,14 @@ async function route(request, env) {
   }
   if (p === '/api/insights/advice' && m === 'POST') return insightsAdvice(request, env);
   if (p === '/api/brands') return brandsApi(request, env);
+  if (p === '/api/grow/niche' && (m === 'GET' || m === 'POST')) return nicheApi(request, env);
+  if (p === '/api/grow/niche/suggest' && m === 'POST') return nicheSuggest(request, env);
+  if (p === '/api/grow/trends' && m === 'GET') return trendsApi(request, env);
+  if (p === '/api/grow/breakouts' && m === 'GET') return breakoutsApi(request, env);
+  if (p === '/api/grow/plan' && m === 'GET') return planApi(request, env);
+  if (p === '/api/grow/ideas') return ideasApi(request, env);
+  const gi = p.match(/^\/api\/grow\/ideas\/([\w-]+)$/);
+  if (gi) return ideasApi(request, env, gi[1]);
   const ck = p.match(/^\/api\/accounts\/([^/]+)\/check$/);
   if (ck && m === 'GET') return checkAccess(env, decodeURIComponent(ck[1]));
   const bm = p.match(/^\/api\/brands\/([^/]+)$/);
