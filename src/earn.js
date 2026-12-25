@@ -21,12 +21,39 @@ async function ytReport(env, acc, params) {
   const cols = (r.columnHeaders || []).map((c) => c.name);
   return (r.rows || []).map((row) => Object.fromEntries(cols.map((c, i) => [c, row[i]])));
 }
-const friendly = (e) => {
+/** Does this login include YouTube's revenue permission? (Google's tokeninfo lists the granted scopes.) */
+async function hasMonetaryScope(env, acc) {
+  try {
+    const token = await googleAccessToken(env, acc);
+    const r = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`).then((x) => x.json());
+    return String(r.scope || '').includes('yt-analytics-monetary.readonly');
+  } catch { return null; }
+}
+const friendly = (e, scopeOk = null) => {
   const m = String(e?.message || e).replace(/^\d{3} /, '');
-  if (/insufficient|scope|forbidden|permission/i.test(m)) return { code: 'reconnect', message: 'Reconnect YouTube in Accounts so LaunchPad can read earnings (it now asks for the revenue permission).' };
-  if (/monetar|not.*partner|revenue/i.test(m)) return { code: 'not-monetized', message: 'This channel isn’t monetized yet, so YouTube has no revenue numbers.' };
+  if (/insufficient|scope|forbidden|permission/i.test(m)) {
+    // With the permission granted, YouTube still refuses revenue for channels outside the Partner Program
+    if (scopeOk) return { code: 'not-monetized', message: 'YouTube says this channel has no revenue data: it isn’t in the YouTube Partner Program yet.' };
+    return { code: 'reconnect', message: 'Reconnect YouTube in Accounts and tick every permission, including “View monetary and non-monetary YouTube Analytics reports”.' };
+  }
   return { code: 'error', message: m.slice(0, 200) };
 };
+
+/** Is the channel actually monetized? Asks YouTube for revenue and monetized playbacks over the last 12 months. */
+async function monetizationStatus(env, full) {
+  const scopeOk = await hasMonetaryScope(env, full);
+  if (scopeOk === false) return { status: 'needs-permission' };
+  try {
+    const rows = await ytReport(env, full, { startDate: ymd(now() - 367 * DAY), endDate: ymd(now() - 2 * DAY), metrics: 'estimatedRevenue,monetizedPlaybacks' });
+    const r = rows[0] || {};
+    const rev28 = (await ytReport(env, full, { startDate: ymd(now() - 30 * DAY), endDate: ymd(now() - 2 * DAY), metrics: 'estimatedRevenue' }))[0]?.estimatedRevenue || 0;
+    if ((r.estimatedRevenue || 0) > 0 || (r.monetizedPlaybacks || 0) > 0) return { status: 'monetized', revenue12m: r.estimatedRevenue || 0, revenue28: rev28, monetizedPlaybacks: r.monetizedPlaybacks || 0 };
+    return { status: 'no-revenue' }; // revenue access works but nothing earned in 12 months
+  } catch (e) {
+    const f = friendly(e, scopeOk);
+    return { status: f.code === 'not-monetized' ? 'not-monetized' : f.code === 'reconnect' ? 'needs-permission' : 'unknown', message: f.message };
+  }
+}
 
 // ---------- YouTube Partner Program tracker ----------
 const TIERS = [
@@ -80,7 +107,9 @@ async function yppFor(env, acc) {
       faster: viaShorts != null && (viaWatch == null || viaShorts < viaWatch) ? 'shorts' : 'watch',
     };
   });
-  const value = { account: acc.name, accountId: acc.id, subs, uploads90, watchHours: Math.round(watchHours), shortsViews90: Math.round(shortsViews90), perDay: { watchHours: +watchHoursPerDay.toFixed(1), shortsViews: Math.round(shortsPerDay), subs: +subsPerDay.toFixed(1) }, tiers, dataThrough: end };
+  const monetization = await monetizationStatus(env, full);
+  if (monetization.status === 'monetized') for (const t of tiers) { t.eligible = true; t.monetized = true; }
+  const value = { account: acc.name, accountId: acc.id, monetization, subs, uploads90, watchHours: Math.round(watchHours), shortsViews90: Math.round(shortsViews90), perDay: { watchHours: +watchHoursPerDay.toFixed(1), shortsViews: Math.round(shortsPerDay), subs: +subsPerDay.toFixed(1) }, tiers, dataThrough: end };
   await cacheSet(env, key, value, 12 * 3600_000);
   return value;
 }
@@ -89,6 +118,7 @@ export async function yppApi(request, env) {
   const info = await scopeInfo(env, scopeOf(request));
   const yts = info.accounts.filter((a) => a.platform === 'youtube').slice(0, 4);
   if (!yts.length) return json({ channels: [], note: 'Connect a YouTube channel to track monetization.' });
+  if (new URL(request.url).searchParams.get('fresh') === '1') for (const a of yts) await env.DB.prepare('DELETE FROM cache WHERE key = ?').bind(`ypp:${a.id}`).run();
   const channels = await Promise.all(yts.map((a) => yppFor(env, a).catch((e) => ({ account: a.name, accountId: a.id, error: friendly(e) }))));
   return json({ channels });
 }
@@ -127,7 +157,7 @@ export async function earningsApi(request, env) {
         daily: daily.map((d) => ({ day: d.day, revenue: d.estimatedRevenue || 0, views: d.views || 0 })),
         videos: vids.filter((v) => v.estimatedRevenue > 0 || v.views > 0).map((v) => ({ id: v.video, title: titles[v.video]?.title || v.video, format: titles[v.video]?.format || null, revenue: v.estimatedRevenue || 0, views: v.views || 0, rpm: v.views ? +(((v.estimatedRevenue || 0) / v.views) * 1000).toFixed(2) : null, url: titles[v.video]?.url || `https://youtu.be/${v.video}` })),
       });
-    } catch (e) { channels.push({ account: a.name, accountId: a.id, error: friendly(e) }); }
+    } catch (e) { channels.push({ account: a.name, accountId: a.id, error: friendly(e, await hasMonetaryScope(env, await ytFull(env, a.id))) }); }
   }
   // Earnings per topic, when Lab has grouped the videos
   const topics = await cacheGet(env, `topics:${info.key}`);

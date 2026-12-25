@@ -6,7 +6,7 @@ import { err, json } from './util.js';
 const NEED = {
   facebook: ['pages_show_list', 'pages_read_engagement', 'pages_read_user_content', 'pages_manage_posts', 'read_insights'],
   instagram: ['instagram_basic', 'instagram_content_publish', 'instagram_manage_insights'],
-  youtube: ['youtube.upload', 'youtube.readonly', 'youtube.force-ssl', 'yt-analytics.readonly', 'drive.file'],
+  youtube: ['youtube.upload', 'youtube.readonly', 'youtube.force-ssl', 'yt-analytics.readonly', 'yt-analytics-monetary.readonly', 'drive.file'],
 };
 const clean = (e) => String(e?.message || e).replace(/^\d{3} /, '').slice(0, 300);
 

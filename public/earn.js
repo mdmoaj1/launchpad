@@ -35,10 +35,11 @@ export function mountEarn({ api, toast }) {
   // ---------------- Money ----------------
   async function moneyTab(el, fresh = false) {
     el.innerHTML = loading('Reading YouTube monetization and earnings…');
-    const [y, e] = await Promise.all([api(`/api/earn/ypp?${q()}`).catch((x) => ({ error: x.message })), api(`/api/earn/earnings?${q()}&days=${days}&currency=${currency}${fresh ? '&fresh=1' : ''}`).catch((x) => ({ error: x.message }))]);
+    const [y, e] = await Promise.all([api(`/api/earn/ypp?${q()}${fresh ? '&fresh=1' : ''}`).catch((x) => ({ error: x.message })), api(`/api/earn/earnings?${q()}&days=${days}&currency=${currency}${fresh ? '&fresh=1' : ''}`).catch((x) => ({ error: x.message }))]);
     const reconnect = [...(y.channels || []), ...(e.channels || [])].some((c) => c.error?.code === 'reconnect');
     el.innerHTML = `
-      ${reconnect ? '<p class="notice">Reconnect YouTube in <a href="#accounts" data-goto="accounts">Accounts</a> once: LaunchPad now asks for permission to read revenue. Nothing else changes.</p>' : ''}
+      <div class="row-end tight" style="justify-content:flex-end;margin-bottom:8px"><button class="btn sm" data-act="recheck" type="button">Check again</button></div>
+      ${reconnect ? '<p class="notice">Reconnect YouTube in <a href="#accounts" data-goto="accounts">Accounts</a> and tick every permission on Google’s screen, including “View monetary and non-monetary YouTube Analytics reports”. Then tap Check again.</p>' : ''}
       ${y.note ? `<p class="notice">${esc(y.note)}</p>` : ''}
       ${(y.channels || []).map(yppCard).join('')}
       <section class="panel">
@@ -56,14 +57,25 @@ export function mountEarn({ api, toast }) {
     el.onclick = (ev) => {
       const b = ev.target.closest('button'); if (!b) return;
       if (b.dataset.days) { days = +b.dataset.days; moneyTab(el); }
+      if (b.dataset.act === 'recheck') moneyTab(el, true);
     };
     el.onchange = (ev) => { if (ev.target.id === 'earnCur') { currency = ev.target.value; store.set('lp.currency', currency); moneyTab(el); } };
   }
   function yppCard(c) {
     if (c.error) return `<section class="panel"><h2>${esc(c.account)}</h2><p class="notice">${esc(c.error.message)}</p></section>`;
+    const m = c.monetization || {};
+    if (m.status === 'monetized') return `
+      <section class="panel ypp monetized">
+        <div class="panel-head"><div><h2>${esc(c.account)}</h2><p class="small muted">In the YouTube Partner Program: YouTube reports revenue for this channel.</p></div><span class="goal-badge ok">Monetized</span></div>
+        <div class="rtiles"><div class="rtile"><span>Last 28 days</span><b>${money(m.revenue28, 'USD')}</b><small class="muted">estimated revenue</small></div><div class="rtile"><span>Last 12 months</span><b>${money(m.revenue12m, 'USD')}</b><small class="muted">${num(m.monetizedPlaybacks)} monetized playbacks</small></div></div>
+        <p class="small muted">Full numbers, RPM and top-earning videos are in Earnings below.</p>
+      </section>`;
+    const note = m.status === 'needs-permission' ? '<p class="notice">LaunchPad can’t tell yet whether this channel is monetized. Reconnect YouTube in Accounts and tick every permission, including “View monetary and non-monetary YouTube Analytics reports”.</p>'
+      : m.status === 'no-revenue' ? '<p class="small muted">YouTube shows no revenue for this channel in the last 12 months.</p>' : '';
     return `
       <section class="panel ypp">
         <div class="panel-head"><div><h2>${esc(c.account)}: YouTube Partner Program</h2><p class="small muted">Live progress toward YouTube’s requirements. Watch hours count public long videos over the last 12 months; Shorts views count the last 90 days.</p></div></div>
+        ${note}
         <div class="ypp-tiers">${c.tiers.map((t) => `
           <div class="tier ${t.eligible ? 'done' : ''}">
             <div class="tier-head"><b>${esc(t.name)}</b><span class="goal-badge ${t.eligible ? 'ok' : ''}">${t.eligible ? 'Eligible: apply in YouTube Studio' : t.eta ? `Around ${fdate(t.eta)}` : 'Not in sight yet'}</span></div>
