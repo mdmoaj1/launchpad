@@ -30,7 +30,7 @@ async function ytContent(env, acc, cachedOnly = false) {
   return r?.videos || [];
 }
 /** Everything published in scope: [{account, platform, id, title, published, views, metric, format, url, thumb}] */
-async function publishedItems(env, info, { cachedOnly = false, maxYt = 3 } = {}) {
+export async function publishedItems(env, info, { cachedOnly = false, maxYt = 3 } = {}) {
   const items = [];
   let ytLeft = maxYt;
   for (const acc of info.accounts) {

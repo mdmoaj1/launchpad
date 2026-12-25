@@ -2,6 +2,7 @@
 import { fmtCompact } from './charts.js';
 import { getScope, onScopeChange, scopeLabel } from './scope.js';
 import { makePanels } from './growplus.js';
+import { makeGoalPanels } from './goal.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -14,20 +15,21 @@ const ago = (ts) => {
   if (h < 24) return `${Math.round(h)} h ago`;
   return `${Math.round(h / 24)} d ago`;
 };
-const TABS = [['plan', 'Plan'], ['winners', 'Winners'], ['calendar', 'Calendar'], ['scripts', 'Scripts'], ['competitors', 'Competitors'], ['comments', 'Comments'], ['keywords', 'Keywords'], ['report', 'Report']];
+const TABS = [['goal', 'Goal'], ['plan', 'Plan'], ['winners', 'Winners'], ['calendar', 'Calendar'], ['scripts', 'Scripts'], ['lab', 'Lab'], ['competitors', 'Competitors'], ['comments', 'Comments'], ['keywords', 'Keywords'], ['report', 'Report']];
 const scopeKey = (s = getScope()) => (s.type === 'brand' ? `brand:${s.id}` : s.type === 'account' ? `account:${s.id}` : 'all');
 
 export function mountGrow({ api, toast, useIdea }) {
   const root = $('#tab-grow');
   const st = { plan: null, trends: null, breakouts: null, niche: null, meta: null, ideas: [], editing: false, loading: false, geo: null,
-    tab: (() => { try { return localStorage.getItem('lp.growTab') || 'plan'; } catch { return 'plan'; } })() };
-  if (!TABS.some(([k]) => k === st.tab)) st.tab = 'plan';
+    tab: (() => { try { return localStorage.getItem('lp.growTab') || 'goal'; } catch { return 'goal'; } })() };
+  if (!TABS.some(([k]) => k === st.tab)) st.tab = 'goal';
   const panels = makePanels({
     api, toast, useIdea, scopeKey: () => scopeKey(),
     getIdeas: () => st.ideas,
     refreshIdeas: async () => { try { st.ideas = (await api('/api/grow/ideas')).ideas || []; } catch {} },
     gotoTab: (tab, prefill) => setTab(tab, prefill),
   });
+  Object.assign(panels, makeGoalPanels({ api, toast, scopeKey: () => scopeKey(), gotoTab: (tab, prefill) => { root.dataset.tab = ''; setTab(tab, prefill); } }));
   function setTab(tab, prefill) {
     st.tab = tab;
     try { localStorage.setItem('lp.growTab', tab); } catch {}

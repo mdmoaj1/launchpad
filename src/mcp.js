@@ -7,6 +7,7 @@ import { listAccounts } from './db.js';
 import { ytSection } from './ytstudio.js';
 import { growForMcp, scopeInfo } from './grow.js';
 import { weeklyReport, winners } from './growplus.js';
+import { goalStatus } from './goals.js';
 import { err, json, randomId, readJson, requestOrigin } from './util.js';
 
 const enc = new TextEncoder();
@@ -50,6 +51,11 @@ const scopeProp = { type: 'string', description: 'Optional: a brand name or an a
 const channelProp = { type: 'string', description: 'YouTube channel name or account id (see list_accounts). Default: the first connected channel.' };
 
 const TOOLS = [
+  {
+    name: 'get_goal',
+    description: 'The follower goal set in LaunchPad for a brand (or all accounts) and what it takes to hit it: target, deadline, progress, on-track or behind, followers/day needed vs current pace, views/day and posts/week needed from the real followers-per-1,000-views rate, milestone ladder with planned and projected dates, and suggested targets when no goal is set.',
+    inputSchema: { type: 'object', properties: { scope: { type: 'string', description: 'Optional brand or account name. Default: all accounts.' } } },
+  },
   {
     name: 'get_winners',
     description: 'Posts from the last 21 days that beat the account\'s typical views (ratio = views / median of that account\'s recent posts of the same format), plus fresh posts at their 24-hour and 72-hour check.',
@@ -142,6 +148,20 @@ async function runTool(env, name, args = {}) {
   const platform = args.platform || 'all';
   const accountIds = await resolveScope(env, args.scope);
   switch (name) {
+    case 'get_goal': {
+      let scope = 'all';
+      if (args.scope) {
+        const sname = String(args.scope).toLowerCase();
+        const b = (await getBrands(env)).find((x) => x.name.toLowerCase() === sname);
+        const a = (await listAccounts(env)).find((x) => x.name?.toLowerCase() === sname);
+        scope = b ? `brand:${b.id}` : a ? `account:${a.id}` : 'all';
+      }
+      const info = await scopeInfo(env, scope);
+      const { setting } = await import('./grow.js');
+      const st = await goalStatus(env, info, await setting(env, `goal:${info.key}`, null));
+      const d = (ts) => (ts ? new Date(ts).toISOString().slice(0, 10) : null);
+      return { scope: info.label, ...st, goal: st.goal ? { ...st.goal, deadline: d(st.goal.deadline), createdAt: d(st.goal.createdAt) } : null, etaAtCurrentPace: d(st.etaAtCurrentPace), ladder: st.ladder?.map((x) => ({ ...x, plannedDate: d(x.plannedDate), projectedDate: d(x.projectedDate) })) };
+    }
     case 'get_winners':
     case 'get_weekly_report': {
       let scope = 'all';

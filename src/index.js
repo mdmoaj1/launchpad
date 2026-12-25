@@ -5,6 +5,8 @@ import { breakoutsApi, ideasApi, nicheApi, nicheSuggest, planApi, trendsApi } fr
 import { calendarApi, competitorsApi, goalsApi, keywordsApi, mondayReports, reportApi, repostApi, rhythmApi, scriptApi, winnersApi } from './growplus.js';
 import { draftsApi, inboxApi, replyApi } from './comments.js';
 import { chatApi } from './chat.js';
+import { alertsApi, dailyAlerts, goalApi, missionsApi } from './goals.js';
+import { experimentsApi, funnelApi, topicsApi } from './lab.js';
 import { ytStudio } from './ytstudio.js';
 import { dailySnapshots, ensureAnalyticsTables, overview, refreshStaleReports } from './analytics.js';
 import { handleMcp, insightsAdvice, mcpCreateKey, mcpRevokeKey, mcpStatus } from './mcp.js';
@@ -89,6 +91,14 @@ async function route(request, env) {
   if (p === '/api/inbox/drafts' && m === 'POST') return draftsApi(request, env);
   if (p === '/api/inbox/reply' && m === 'POST') return replyApi(request, env);
   if (p === '/api/chat' && m === 'POST') return chatApi(request, env);
+  if (p === '/api/goal' && ['GET', 'POST', 'DELETE'].includes(m)) return goalApi(request, env);
+  if (p === '/api/goal/missions' && (m === 'GET' || m === 'POST')) return missionsApi(request, env);
+  if (p === '/api/alerts' && (m === 'GET' || m === 'POST')) return alertsApi(request, env);
+  if (p === '/api/lab/experiments' && (m === 'GET' || m === 'POST')) return experimentsApi(request, env);
+  const lx = p.match(/^\/api\/lab\/experiments\/([\w-]+)$/);
+  if (lx) return experimentsApi(request, env, lx[1]);
+  if (p === '/api/lab/topics' && m === 'GET') return topicsApi(request, env);
+  if (p === '/api/lab/funnel' && m === 'GET') return funnelApi(request, env);
   const gi = p.match(/^\/api\/grow\/ideas\/([\w-]+)$/);
   if (gi) return ideasApi(request, env, gi[1]);
   const ck = p.match(/^\/api\/accounts\/([^/]+)\/check$/);
@@ -168,6 +178,8 @@ export default {
       // Monday 03:30 UTC (9:00 in India, 22:30 Sunday in New York): weekly growth reports
       const t = new Date(_event.scheduledTime);
       if (t.getUTCDay() === 1 && t.getUTCHours() === 3 && minute === 30) { try { await mondayReports(env); } catch (e) { console.error('weekly report:', e); } return; }
+      // Every day 03:45 UTC (9:15 in India): goal pace, winners, niche trends
+      if (t.getUTCHours() === 3 && minute === 45) { try { await dailyAlerts(env); } catch (e) { console.error('alerts:', e); } return; }
       // Refresh stored analytics: one report per minute (each needs up to ~20 outside requests)
       try { await refreshStaleReports(env, 1); } catch (e) { console.error('analytics refresh:', e); }
     })());

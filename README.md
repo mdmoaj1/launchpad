@@ -216,3 +216,16 @@ The plan is cached for 12 hours; **New ideas** makes a fresh one. AI tools conne
 ## Chat
 
 Pick a brand or a channel and ask anything. The AI only sees that brand's or channel's stored LaunchPad data (analytics, uploads, winners, plan, posts), never other accounts. Each brand and channel keeps its own chat on your device. Groq's free plan allows a few questions a minute.
+
+## Goal Engine (Grow → Goal)
+
+Set a follower target and a date for all accounts, a brand or one platform. LaunchPad works backwards from your last 28 days:
+- **What it takes:** followers a day, views a day, and posts a week (or views per post) needed, from your real followers-per-1,000-views rate.
+- **Progress:** on track or behind against a straight goal line, with milestones (planned date vs. your current pace).
+- **What if:** sliders for posts a week, views per post and followers per 1,000 views; they start from your real numbers.
+- **Today's missions:** posting missions tick themselves off when posts go live.
+- **Alerts:** every day 03:45 UTC (9:15 India time): behind goal (Mondays), milestones, new winners, niche trends. On Telegram too if `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set.
+
+**Lab** (Grow → Lab): topics ranked by followers per 1,000 views, cross-platform funnel, and A/B experiments where you tag posts A or B and each post is compared with its own account's usual.
+
+MCP: `get_goal`.
