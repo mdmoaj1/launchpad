@@ -113,8 +113,64 @@ function dayLabel(ts) {
 }
 
 // ---------------- Auth / tabs ----------------
-function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); $('#password').focus(); }
-function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); }
+function showLogin() {
+  $('#app').classList.add('hidden'); $('#pending').classList.add('hidden'); $('#login').classList.remove('hidden');
+  const err = new URLSearchParams(location.search).get('error');
+  if (err) { $('#loginError').textContent = err; history.replaceState(null, '', location.pathname); }
+}
+function showApp() { $('#login').classList.add('hidden'); $('#pending').classList.add('hidden'); $('#app').classList.remove('hidden'); }
+function showPending(u) {
+  $('#login').classList.add('hidden'); $('#app').classList.add('hidden'); $('#pending').classList.remove('hidden');
+  const paused = u.status === 'paused';
+  $('#pendingTitle').textContent = paused ? 'Access paused' : 'Waiting for approval';
+  $('#pendingText').textContent = paused ? 'The owner has paused your LaunchPad access. Your data is kept; contact them to turn it back on.' : 'You’re signed in. The owner has to approve your account before you can connect your channels. Check back soon.';
+  $('#pendingWho').textContent = u.email ? `Signed in as ${u.email}` : '';
+}
+$('#pendingRefresh').addEventListener('click', () => location.reload());
+$('#pendingLogout').addEventListener('click', async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/'; });
+
+// ---------------- Users (owner) ----------------
+function setupAccountUi() {
+  const me = state.me;
+  $('#signedInAs').textContent = me.role === 'owner' ? 'Signed in as owner' : `Signed in as ${me.email || me.name}`;
+  if (me.role !== 'owner') return;
+  $('#adminPanel').classList.remove('hidden');
+  $('#adminLink').textContent = location.origin;
+  loadUsers();
+}
+const fmtDay = (ts) => (ts ? new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '–');
+async function loadUsers() {
+  const box = $('#adminUsers');
+  try {
+    const r = await api('/api/admin/users');
+    if (!r.users.length) { box.innerHTML = '<p class="small muted">No sign-ups yet. Share the link above with the people you want to invite.</p>'; return; }
+    const label = { pending: 'Waiting', approved: 'Approved', paused: 'Paused', rejected: 'Rejected' };
+    box.innerHTML = `<p class="small muted">${r.users.filter((u) => u.status !== 'rejected').length} of ${r.max} places used.</p>` + r.users.map((u) => `
+      <div class="user-row ${u.status}">
+        <span class="avatar" style="${u.avatar ? `background-image:url('${esc(u.avatar)}')` : ''}"></span>
+        <span class="user-txt"><b>${esc(u.name || u.email)}</b><small class="muted">${esc(u.email)} · joined ${fmtDay(u.created_at)}${u.last_seen ? ` · active ${fmtDay(u.last_seen)}` : ''}</small>
+          ${u.accounts ? `<small class="muted">${Object.entries(u.accounts).map(([p, n]) => `${n} ${p}`).join(', ') || 'no accounts yet'} · ${u.published} published</small>` : ''}</span>
+        <span class="user-status ${u.status}">${label[u.status] || esc(u.status)}</span>
+        <span class="user-actions">
+          ${u.status === 'pending' ? `<button class="btn sm primary" data-user="${u.id}" data-act="approve" type="button">Approve</button><button class="btn sm" data-user="${u.id}" data-act="reject" type="button">Reject</button>` : ''}
+          ${u.status === 'approved' ? `<button class="btn sm" data-user="${u.id}" data-act="pause" type="button">Pause</button>` : ''}
+          ${u.status === 'paused' ? `<button class="btn sm primary" data-user="${u.id}" data-act="resume" type="button">Resume</button>` : ''}
+          ${u.status === 'rejected' ? `<button class="btn sm" data-user="${u.id}" data-act="approve" type="button">Approve</button>` : ''}
+          <button class="linkbtn danger" data-user="${u.id}" data-act="delete" type="button">Delete</button>
+        </span>
+      </div>`).join('');
+  } catch (e) { box.innerHTML = `<p class="error-text">${esc(e.message)}</p>`; }
+}
+$('#adminRefresh').addEventListener('click', loadUsers);
+$('#adminUsers').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const act = b.dataset.act;
+  if (act === 'delete' && !confirm('Delete this user and all their data (accounts, posts, analytics)? This cannot be undone.')) return;
+  if (act === 'pause' && !confirm('Pause this user? They can’t use LaunchPad and their scheduled posts stop until you resume them.')) return;
+  b.disabled = true;
+  try { await api(`/api/admin/users/${b.dataset.user}`, { method: 'POST', body: { action: act } }); toast({ approve: 'Approved', reject: 'Rejected', pause: 'Paused', resume: 'Resumed', delete: 'Deleted' }[act]); loadUsers(); }
+  catch (err) { toast(err.message, 'bad'); b.disabled = false; }
+});
 
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -125,7 +181,12 @@ $('#loginForm').addEventListener('submit', async (e) => {
     await boot();
   } catch (err) { $('#loginError').textContent = err.message; }
 });
-$('#logoutBtn').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); showLogin(); });
+$('#logoutBtn').addEventListener('click', async () => {
+  await api('/api/logout', { method: 'POST' }).catch(() => {});
+  // Shared computers: don't leave this person's chats behind for the next one
+  try { Object.keys(localStorage).filter((k) => k.startsWith('lp.chat')).forEach((k) => localStorage.removeItem(k)); } catch {}
+  location.href = '/';
+});
 
 function setTab(name) {
   $$('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
@@ -1070,8 +1131,12 @@ function useIdea(i) {
 
 // ---------------- Boot ----------------
 async function boot() {
-  try { await api('/api/me'); } catch { return; }
+  let me;
+  try { me = await api('/api/me'); } catch { return; }
+  state.me = me.user || { role: 'owner', status: 'approved' };
+  if (state.me.status !== 'approved') return showPending(state.me);
   showApp();
+  setupAccountUi();
   const params = new URLSearchParams(location.search);
   if (params.get('connected')) toast(`Connected ${params.get('connected')}`);
   if (params.get('error')) toast(params.get('error'), 'bad');

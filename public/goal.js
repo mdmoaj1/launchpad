@@ -85,7 +85,7 @@ export function makeGoalPanels({ api, toast, scopeKey, gotoTab }) {
         <ol class="levers">${st.levers.map((l) => `<li><b>${esc(l.lever)}</b> <small class="muted">${esc(l.change)}</small></li>`).join('')}</ol></section>` : ''}
 
       <section class="panel">
-        <div class="panel-head"><div><h2>Alerts</h2><p class="small muted">Checked every morning at 9:15 India time: falling behind (Mondays), milestones, new winners and niche trends. Add <code>TELEGRAM_BOT_TOKEN</code> and <code>TELEGRAM_CHAT_ID</code> secrets to get them on Telegram.</p></div>
+        <div class="panel-head"><div><h2>Alerts</h2><p class="small muted">Checked every morning (from 9:30 India time): falling behind (Mondays), milestones, new winners and niche trends. Add <code>TELEGRAM_BOT_TOKEN</code> and <code>TELEGRAM_CHAT_ID</code> secrets to get them on Telegram.</p></div>
           ${al?.unread ? '<button class="btn sm" data-act="read" type="button">Mark all read</button>' : ''}</div>
         ${al?.alerts?.length ? `<ul class="alerts">${al.alerts.map((a) => `<li class="${a.read ? '' : 'unread'} ${a.kind}"><span>${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.text)}</a>` : esc(a.text)}</span><small class="muted">${fdate(a.at)}</small></li>`).join('')}</ul>` : '<p class="small muted">No alerts yet. The first check runs tomorrow morning.</p>'}
       </section>`;

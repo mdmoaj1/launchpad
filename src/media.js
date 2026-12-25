@@ -1,3 +1,4 @@
+import { tenantEnv } from './tenant.js';
 import { now } from './db.js';
 import { googleAccessToken } from './oauth.js';
 import { deleteStored, driveFileInfo, ensureDriveFolder, openStored, storageAccount } from './storage.js';
@@ -83,18 +84,24 @@ export async function mediaAbort(request, env) {
 export async function signedMediaUrl(env, base, key, ttlSec = 6 * 3600, filename) {
   const exp = Math.floor(Date.now() / 1000) + ttlSec;
   const k = b64urlEncodeStr(key);
-  const sig = await sign(env.SESSION_SECRET, `m.${k}.${exp}`);
+  const t = env.TENANT || '';
+  const sig = await sign(env.SESSION_SECRET, t ? `m.${k}.${exp}.${t}` : `m.${k}.${exp}`);
   const ext = (filename || '').split('.').pop() || 'bin';
   const name = (filename || `file.${ext}`).replace(/[^\w.-]+/g, '_').slice(-80);
-  return `${base}/m/${k}.${exp}.${sig}/${name}`;
+  return `${base}/m/${t ? `${k}.${exp}.${t}.${sig}` : `${k}.${exp}.${sig}`}/${name}`;
 }
 
 export async function serveMedia(request, env) {
+  // (env is replaced below when the link belongs to a user)
   const token = new URL(request.url).pathname.split('/')[2] || '';
-  const [k, exp, sig] = token.split('.');
-  if (!k || !exp || !sig) return new Response('Not found', { status: 404 });
+  const parts = token.split('.');
+  const [k, exp] = parts;
+  const t = parts.length === 4 ? parts[2] : '';
+  const sig = parts.at(-1);
+  if (!k || !exp || !sig || parts.length < 3) return new Response('Not found', { status: 404 });
   if (Number(exp) * 1000 < Date.now()) return new Response('Link expired', { status: 410 });
-  if (!(await verify(env.SESSION_SECRET, `m.${k}.${exp}`, sig))) return new Response('Forbidden', { status: 403 });
+  if (!(await verify(env.SESSION_SECRET, t ? `m.${k}.${exp}.${t}` : `m.${k}.${exp}`, sig))) return new Response('Forbidden', { status: 403 });
+  if (t) env = tenantEnv(env, { id: t, role: 'user' }); // that user's media table and Drive
   const key = b64urlDecodeStr(k);
 
   const row = await env.DB.prepare('SELECT content_type, size FROM media WHERE key = ?').bind(key).first();

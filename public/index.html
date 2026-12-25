@@ -18,13 +18,29 @@
     <form id="loginForm" class="login-box">
       <div class="wordmark big"><span class="mark">L</span>LaunchPad</div>
       <p class="muted">Upload once. Publish to YouTube, Facebook and Instagram.</p>
-      <label class="field">
-        <span>Password</span>
-        <input id="password" type="password" autocomplete="current-password" required />
-      </label>
-      <button class="btn primary block" type="submit">Log in</button>
+      <a class="btn primary block google-btn" href="/auth/login/google"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6h-4a12 12 0 0 0 0 10.8l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9z"/></svg>Continue with Google</a>
+      <p class="small muted center">New here? Sign in with Google and the owner will approve your account.</p>
+      <details class="owner-login">
+        <summary>Owner login</summary>
+        <label class="field">
+          <span>Password</span>
+          <input id="password" type="password" autocomplete="current-password" />
+        </label>
+        <button class="btn block" type="submit">Log in</button>
+      </details>
       <p id="loginError" class="error-text" role="alert"></p>
     </form>
+  </section>
+
+  <!-- Signed in, waiting for approval -->
+  <section id="pending" class="login hidden">
+    <div class="login-box">
+      <div class="wordmark big"><span class="mark">L</span>LaunchPad</div>
+      <h2 id="pendingTitle">Waiting for approval</h2>
+      <p class="muted" id="pendingText">You’re signed in. The owner has to approve your account before you can connect your channels. Check back soon.</p>
+      <p class="small muted" id="pendingWho"></p>
+      <div class="row-end"><button class="btn" id="pendingRefresh" type="button">Check again</button><button class="btn ghost" id="pendingLogout" type="button">Log out</button></div>
+    </div>
   </section>
 
   <div id="app" class="hidden">
@@ -266,7 +282,12 @@
 
       <!-- ================= Settings ================= -->
       <section id="tab-settings" class="tab hidden">
-        <div class="page-head"><h1>Settings</h1></div>
+        <div class="page-head"><h1>Settings</h1><span class="small muted" id="signedInAs"></span></div>
+        <div class="panel settings-panel hidden" id="adminPanel">
+          <div class="panel-head"><div><h2>Users</h2><p class="small muted">People sign in with Google at <b id="adminLink"></b> and wait here until you approve them. Each approved user gets their own private accounts, posts, analytics and AI. Remember to also add them as testers in your Meta app and as test users in Google Cloud so they can connect Facebook, Instagram and YouTube.</p></div>
+            <button class="btn sm" id="adminRefresh" type="button">Refresh</button></div>
+          <div id="adminUsers"></div>
+        </div>
         <div class="panel settings-panel">
           <h2>Accounts</h2>
           <p class="small muted"><b>Publish</b> shows the account in the Post to bar. <b>Analytics</b> includes it in Insights, the Road to 1M total and AI tools. Turning a switch off doesn't disconnect the account, and anything already scheduled still goes out.</p>

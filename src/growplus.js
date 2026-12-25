@@ -489,7 +489,8 @@ export async function mondayReports(env) {
   const scopes = ['all', ...(await getBrands(env)).map((b) => `brand:${b.id}`)].slice(0, 6);
   const reports = [];
   for (const s of scopes) { try { reports.push(await weeklyReport(env, s)); } catch (e) { console.error('weekly report', s, e); } }
-  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+  // The Telegram secrets belong to the owner: other users' alerts never go there
+  if (!env.TENANT && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
     const fmt = (n) => (n == null ? '–' : new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n));
     const text = reports.map((r) => `*${r.label}*\n${r.headline || ''}\nViews ${fmt(r.kpis.views?.value)} · New followers ${fmt(r.kpis.newFollowers?.value)} · Streak ${r.streak.days} days\n${r.summary || ''}`).join('\n\n');
     await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {

@@ -1,4 +1,6 @@
 import { getAccount, now, upsertAccount } from './db.js';
+import { sessionCookie } from './auth.js';
+import { upsertGoogleUser } from './tenant.js';
 import { cookie, err, formPost, getCookie, json, parseApi, randomId, readJson, redirect, requestOrigin } from './util.js';
 
 const STATE_COOKIE = 'oauth_state';
@@ -29,6 +31,36 @@ const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/yt-analytics.readonly', // channel analytics
   'https://www.googleapis.com/auth/drive.file', // only files LaunchPad itself creates
 ];
+
+/** "Sign in with Google" for LaunchPad users. Only basic profile and email; no YouTube access. */
+export function googleLoginStart(request, env) {
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return redirect('/?error=' + encodeURIComponent('Google sign-in is not set up on this LaunchPad.'));
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  url.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
+  url.searchParams.set('redirect_uri', `${requestOrigin(env, request)}/auth/google/callback`);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('scope', 'openid email profile');
+  url.searchParams.set('prompt', 'select_account');
+  const state = 'login.' + randomId();
+  url.searchParams.set('state', state);
+  return redirect(url.toString(), [['set-cookie', cookie(STATE_COOKIE, state, { maxAge: 900 })]]);
+}
+export const isLoginCallback = (request) => String(getCookie(request, STATE_COOKIE) || '').startsWith('login.');
+
+export async function googleLoginCallback(request, env) {
+  const url = new URL(request.url);
+  const back = (q) => redirect(`/?${q}`, [clearState]);
+  if (url.searchParams.get('error')) return back('error=' + encodeURIComponent('Google sign-in was cancelled.'));
+  checkState(request, url);
+  const tok = await formPost('https://oauth2.googleapis.com/token', {
+    code: url.searchParams.get('code'), client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
+    redirect_uri: `${requestOrigin(env, request)}/auth/google/callback`, grant_type: 'authorization_code',
+  });
+  const info = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { authorization: `Bearer ${tok.access_token}` } }).then(parseApi);
+  const user = await upsertGoogleUser(env, info);
+  if (user.status === 'rejected') return back('error=' + encodeURIComponent('This account was not approved for LaunchPad.'));
+  return redirect('/', [clearState, ['set-cookie', await sessionCookie(env, user.id)]]);
+}
 
 export function googleStart(request, env) {
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {

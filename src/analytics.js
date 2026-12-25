@@ -9,9 +9,9 @@ const DAY = 86400_000;
 const MILLION = 1_000_000;
 
 // ---------- storage ----------
-let tablesReady = false;
+const tablesReady = new Set(); // per user: each has its own tables
 export async function ensureAnalyticsTables(env) {
-  if (tablesReady) return;
+  if (tablesReady.has(env.TENANT || '')) return;
   await env.DB.batch([
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS snapshots (
       account_id TEXT NOT NULL, day TEXT NOT NULL, platform TEXT NOT NULL,
@@ -19,7 +19,7 @@ export async function ensureAnalyticsTables(env) {
       PRIMARY KEY (account_id, day))`),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL)'),
   ]);
-  tablesReady = true;
+  tablesReady.add(env.TENANT || '');
 }
 
 export const REFRESH_MS = 6 * 3600_000; // stored analytics are refreshed every 6 hours

@@ -21,7 +21,8 @@ export async function mcpStatus(request, env) {
 }
 
 export async function mcpCreateKey(request, env) {
-  const key = 'lp_' + randomId(24);
+  // Keys for users say whose data they open: lpu.<userId>.<secret>. The owner's keys stay lp_<secret>.
+  const key = env.TENANT ? `lpu.${env.TENANT}.${randomId(24).replace(/[^A-Za-z0-9]/g, 'x')}` : 'lp_' + randomId(24);
   const info = { hash: await sha256(key), createdAt: Date.now(), hint: key.slice(-4) };
   await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('mcp_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify(info)).run();
@@ -282,6 +283,15 @@ const CORS = {
 };
 const rpc = (id, result) => ({ jsonrpc: '2.0', id, result });
 const rpcErr = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+
+/** Which user an MCP key belongs to ('' = owner). */
+export function mcpKeyTenant(request) {
+  const url = new URL(request.url);
+  const auth = request.headers.get('authorization') || '';
+  const given = url.searchParams.get('key') || (auth.startsWith('Bearer ') ? auth.slice(7) : '');
+  const m = given.match(/^lpu\.([A-Za-z0-9]+)\./);
+  return m ? m[1] : '';
+}
 
 export async function handleMcp(request, env) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });

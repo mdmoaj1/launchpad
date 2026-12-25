@@ -229,3 +229,19 @@ Set a follower target and a date for all accounts, a brand or one platform. Laun
 **Lab** (Grow → Lab): topics ranked by followers per 1,000 views, cross-platform funnel, and A/B experiments where you tag posts A or B and each post is compared with its own account's usual.
 
 MCP: `get_goal`.
+
+## Multiple users (invite-only)
+
+- People open your LaunchPad and tap **Continue with Google**. They wait on a "Waiting for approval" screen.
+- You (owner password login) approve, reject, pause or delete them in **Settings → Users**.
+- Each approved user gets private copies of every table (`t_<userId>_accounts`, `t_<userId>_posts`, ...): their own social accounts, brands, posts, analytics, goals, chats and MCP key. Your own data stays in the original tables.
+- Media links and MCP keys carry the user they belong to and are signed, so they can't be switched to someone else's data.
+- Background jobs run for every user: the scheduler each minute, the rest one user per minute in turn.
+- Telegram alerts (owner secrets) only cover the owner's data.
+- Optional `MAX_USERS` variable (default 30).
+
+Before a user can connect accounts:
+- **Meta:** add them as a tester (App roles) in your Meta app while it is in Development mode, until Meta approves your app for everyone.
+- **Google:** add their email under OAuth consent screen → Test users while your Google app is in Testing.
+- **YouTube quota:** 10,000 units a day is shared by everyone (an upload costs 1,600). Ask Google for a quota increase before many people upload.
+- **Groq:** the free plan is shared; use a paid key as usage grows.

@@ -9,12 +9,13 @@ import { alertsApi, dailyAlerts, goalApi, missionsApi } from './goals.js';
 import { experimentsApi, funnelApi, topicsApi } from './lab.js';
 import { ytStudio } from './ytstudio.js';
 import { dailySnapshots, ensureAnalyticsTables, overview, refreshStaleReports } from './analytics.js';
-import { handleMcp, insightsAdvice, mcpCreateKey, mcpRevokeKey, mcpStatus } from './mcp.js';
-import { handleLogin, handleLogout, isAuthed } from './auth.js';
+import { handleMcp, insightsAdvice, mcpCreateKey, mcpKeyTenant, mcpRevokeKey, mcpStatus } from './mcp.js';
+import { handleLogin, handleLogout, sessionUser } from './auth.js';
+import { adminUsersApi, approvedUsers, getUser, OWNER, tenantEnv } from './tenant.js';
 import { deleteAccount, listAccounts, setAccountSwitches } from './db.js';
 import { driveComplete, driveStart, mediaAbort, mediaComplete, mediaCreate, mediaPart, serveMedia } from './media.js';
 import { storageMode } from './storage.js';
-import { googleCallback, googleStart, metaCallback, metaConnectToken, metaStart } from './oauth.js';
+import { googleCallback, googleLoginCallback, googleLoginStart, googleStart, isLoginCallback, metaCallback, metaConnectToken, metaStart } from './oauth.js';
 import { createPost, deletePost, listPosts, reschedulePost, retryPost } from './posts.js';
 import { runScheduler } from './scheduler.js';
 import { err, json, readJson, redirect, requestOrigin } from './util.js';
@@ -43,23 +44,43 @@ async function route(request, env) {
 
   // Public routes
   if (p.startsWith('/m/') && (m === 'GET' || m === 'HEAD')) return serveMedia(request, env);
-  if (p === '/mcp') return handleMcp(request, env);
+  if (p === '/mcp') {
+    // The key says whose data it opens
+    const t = mcpKeyTenant(request);
+    if (!t) return handleMcp(request, tenantEnv(env, OWNER));
+    const u = await getUser(env, t);
+    if (!u || u.status !== 'approved') return handleMcp(request, { ...env, DB: { prepare: () => ({ first: async () => null }) } });
+    return handleMcp(request, tenantEnv(env, { ...u, role: 'user' }));
+  }
   if (p === '/api/login' && m === 'POST') return handleLogin(request, env);
   if (p === '/api/logout' && m === 'POST') return handleLogout();
+  if (p === '/auth/login/google') return googleLoginStart(request, env);
+  if (p === '/auth/google/callback' && isLoginCallback(request)) return googleLoginCallback(request, env);
 
   if (!p.startsWith('/api/') && !p.startsWith('/auth/')) return env.ASSETS.fetch(request);
 
   // Everything below needs a login
-  if (!(await isAuthed(request, env))) {
+  const user = await sessionUser(request, env);
+  if (!user) {
     return p.startsWith('/auth/') ? redirect('/?error=' + encodeURIComponent('Log in first')) : err('Not logged in', 401);
   }
+  const who = { id: user.id, role: user.role, status: user.status, name: user.name, email: user.email, avatar: user.avatar || null, signups: !!(env.GOOGLE_CLIENT_ID) };
+  if (user.status !== 'approved') {
+    // Signed in but not approved yet (or paused): only "who am I" works
+    if (p === '/api/me') return json({ ok: true, user: who });
+    return err(user.status === 'paused' ? 'Your LaunchPad access is paused. Contact the owner.' : 'Waiting for the owner to approve your account.', 403);
+  }
+  env = tenantEnv(env, user);
+  if (p === '/api/admin/users' && (m === 'GET')) return adminUsersApi(request, env);
+  const au = p.match(/^\/api\/admin\/users\/([\w-]+)$/);
+  if (au && m === 'POST') return adminUsersApi(request, env, au[1]);
 
   if (p === '/auth/google/start') return googleStart(request, env);
   if (p === '/auth/google/callback') return googleCallback(request, env);
   if (p === '/auth/meta/start') return metaStart(request, env);
   if (p === '/auth/meta/callback') return metaCallback(request, env);
 
-  if (p === '/api/me') return json({ ok: true });
+  if (p === '/api/me') return json({ ok: true, user: who });
   if (p === '/api/ai/write' && m === 'POST') return aiWrite(request, env);
   if (p === '/api/insights' && m === 'GET') {
     const q = url.searchParams;
@@ -168,20 +189,27 @@ export default {
     }
   },
 
-  async scheduled(_event, env, ctx) {
-    const minute = new Date(_event.scheduledTime).getUTCMinutes();
+  async scheduled(_event, rootEnv, ctx) {
+    const t = new Date(_event.scheduledTime);
+    const minute = t.getUTCMinutes();
     ctx.waitUntil((async () => {
+      // The owner first, then every approved user, each with their own tables
+      let users = [];
+      try { users = await approvedUsers(rootEnv); } catch (e) { console.error('users:', e); }
+      const tenants = [tenantEnv(rootEnv, OWNER), ...users.map((u) => tenantEnv(rootEnv, { ...u, role: 'user' }))];
       let published = 0;
-      try { published = await runScheduler(env); } catch (e) { console.error('scheduler:', e); }
+      for (const env of tenants) { try { published += await runScheduler(env); } catch (e) { console.error('scheduler', env.TENANT, e); } }
       if (published) return; // publishing used this run's request budget
-      if (minute % 15 === 5) { try { await dailySnapshots(env); } catch (e) { console.error('snapshots:', e); } return; }
-      // Monday 03:30 UTC (9:00 in India, 22:30 Sunday in New York): weekly growth reports
-      const t = new Date(_event.scheduledTime);
-      if (t.getUTCDay() === 1 && t.getUTCHours() === 3 && minute === 30) { try { await mondayReports(env); } catch (e) { console.error('weekly report:', e); } return; }
-      // Every day 03:45 UTC (9:15 in India): goal pace, winners, niche trends
-      if (t.getUTCHours() === 3 && minute === 45) { try { await dailyAlerts(env); } catch (e) { console.error('alerts:', e); } return; }
+      // Background jobs: one user per minute, taking turns, so each run stays inside the free plan's limits
+      const slot = Math.floor(_event.scheduledTime / 60000);
+      const pick = (n) => tenants[n % tenants.length];
+      if (minute % 15 === 5) { try { await dailySnapshots(pick(Math.floor(slot / 15))); } catch (e) { console.error('snapshots:', e); } return; }
+      // Monday from 03:30 UTC (9:00 India): weekly reports, one user per minute
+      if (t.getUTCDay() === 1 && t.getUTCHours() === 3 && minute >= 30 && minute - 30 < tenants.length) { try { await mondayReports(tenants[minute - 30]); } catch (e) { console.error('weekly report:', e); } return; }
+      // Every day from 04:00 UTC (9:30 India): goal pace, winners and trend alerts, one user per minute
+      if (t.getUTCHours() === 4 && minute < tenants.length) { try { await dailyAlerts(tenants[minute]); } catch (e) { console.error('alerts:', e); } return; }
       // Refresh stored analytics: one report per minute (each needs up to ~20 outside requests)
-      try { await refreshStaleReports(env, 1); } catch (e) { console.error('analytics refresh:', e); }
+      try { await refreshStaleReports(pick(slot), 1); } catch (e) { console.error('analytics refresh:', e); }
     })());
   },
 };

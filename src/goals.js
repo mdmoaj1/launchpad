@@ -230,7 +230,8 @@ export async function dailyAlerts(env) {
     } catch (e) { console.error('alerts', sc, e); }
   }
   await saveSetting(env, 'alerts', alerts.slice(0, 80));
-  if (!firstRun && fresh.length && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+  // The Telegram secrets belong to the owner: other users' alerts never go there
+  if (!firstRun && fresh.length && !env.TENANT && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
     await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `LaunchPad\n\n${fresh.slice(0, 8).map((a) => `• ${a.text}`).join('\n')}`.slice(0, 4000), disable_web_page_preview: true }),
