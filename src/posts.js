@@ -43,7 +43,10 @@ export async function createPost(request, env) {
       .bind(postId, type, b.title || null, b.caption || '', b.link || null, media?.key || null, scheduledAt, t, t),
   ];
   for (const a of accounts) {
-    const options = a.platform === 'youtube' ? b.youtube || {} : {};
+    const options = a.platform === 'youtube' ? { ...(b.youtube || {}) } : {};
+    if (a.platform === 'youtube') { if (options.titleB) options.titleB = String(options.titleB).trim().slice(0, 100); if (!options.titleB) delete options.titleB; }
+    const fc = String(b.firstComment || '').trim().slice(0, 2000);
+    if (fc) options.firstComment = fc;
     stmts.push(
       env.DB.prepare('INSERT INTO targets (id, post_id, account_id, platform, format, options, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .bind(randomId(9), postId, a.id, a.platform, FORMATS[type][a.platform], JSON.stringify(options), 'pending', t)

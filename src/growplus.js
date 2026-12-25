@@ -212,7 +212,7 @@ async function calendar(env, info) {
   return cal;
 }
 /** Epoch ms for local wall-clock time `hour:00` on the date `d` days from today in `tz`. */
-function atLocal(tz, dayOffset, hour) {
+export function atLocal(tz, dayOffset, hour) {
   const base = now() + dayOffset * DAY;
   const ymd = ymdIn(base, tz);
   // Find the UTC instant whose local time in tz is ymd hour:00 (two passes handle DST)

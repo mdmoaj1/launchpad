@@ -108,6 +108,7 @@ export async function topicsApi(request, env) {
       name: String(g.name || 'Other').slice(0, 40), series: !!g.series, videos: items.length, views, avgViews: items.length ? Math.round(views / items.length) : 0,
       subs, per1k: ytViews ? +((subs / ytViews) * 1000).toFixed(2) : null, avgViewPct: ret.length ? +(ret.reduce((a, b) => a + b, 0) / ret.length).toFixed(1) : null,
       examples: items.sort((a, b) => b.views - a.views).slice(0, 3).map((v) => v.title),
+      ids: items.map((v) => v.id), // lets Earn add up revenue per topic
     };
   }).filter((t) => t.videos).sort((a, b) => (b.per1k ?? -1) - (a.per1k ?? -1) || b.avgViews - a.avgViews);
   const value = { topics, videos: all.length, fetchedAt: now() };

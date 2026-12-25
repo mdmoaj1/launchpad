@@ -7,6 +7,8 @@ import { draftsApi, inboxApi, replyApi } from './comments.js';
 import { chatApi } from './chat.js';
 import { alertsApi, dailyAlerts, goalApi, missionsApi } from './goals.js';
 import { experimentsApi, funnelApi, topicsApi } from './lab.js';
+import { earningsApi, followLink, kitApi, linksApi, serveKit, yppApi } from './earn.js';
+import { bestTimeApi, improveApi, runTitleTests } from './publishplus.js';
 import { ytStudio } from './ytstudio.js';
 import { dailySnapshots, ensureAnalyticsTables, overview, refreshStaleReports } from './analytics.js';
 import { handleMcp, insightsAdvice, mcpCreateKey, mcpKeyTenant, mcpRevokeKey, mcpStatus } from './mcp.js';
@@ -37,13 +39,15 @@ function status(request, env) {
   });
 }
 
-async function route(request, env) {
+async function route(request, env, ctx) {
   const url = new URL(request.url);
   const p = url.pathname;
   const m = request.method;
 
   // Public routes
   if (p.startsWith('/m/') && (m === 'GET' || m === 'HEAD')) return serveMedia(request, env);
+  if (p.startsWith('/l/') && m === 'GET') return followLink(request, env, ctx);
+  if (p.startsWith('/kit/') && m === 'GET') return serveKit(request, env);
   if (p === '/mcp') {
     // The key says whose data it opens
     const t = mcpKeyTenant(request);
@@ -113,6 +117,14 @@ async function route(request, env) {
   if (p === '/api/inbox/reply' && m === 'POST') return replyApi(request, env);
   if (p === '/api/chat' && m === 'POST') return chatApi(request, env);
   if (p === '/api/goal' && ['GET', 'POST', 'DELETE'].includes(m)) return goalApi(request, env);
+  if (p === '/api/earn/ypp' && m === 'GET') return yppApi(request, env);
+  if (p === '/api/earn/earnings' && m === 'GET') return earningsApi(request, env);
+  if (p === '/api/earn/kit' && ['GET', 'POST', 'DELETE'].includes(m)) return kitApi(request, env);
+  if (p === '/api/links' && (m === 'GET' || m === 'POST')) return linksApi(request, env);
+  const lk = p.match(/^\/api\/links\/([\w-]+)$/);
+  if (lk && m === 'DELETE') return linksApi(request, env, lk[1]);
+  if (p === '/api/publish/besttime' && m === 'GET') return bestTimeApi(request, env);
+  if (p === '/api/publish/improve' && m === 'POST') return improveApi(request, env);
   if (p === '/api/goal/missions' && (m === 'GET' || m === 'POST')) return missionsApi(request, env);
   if (p === '/api/alerts' && (m === 'GET' || m === 'POST')) return alertsApi(request, env);
   if (p === '/api/lab/experiments' && (m === 'GET' || m === 'POST')) return experimentsApi(request, env);
@@ -178,9 +190,9 @@ async function route(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
-      return await route(request, env);
+      return await route(request, env, ctx);
     } catch (e) {
       console.error(e);
       const p = new URL(request.url).pathname;
@@ -200,6 +212,8 @@ export default {
       let published = 0;
       for (const env of tenants) { try { published += await runScheduler(env); } catch (e) { console.error('scheduler', env.TENANT, e); } }
       if (published) return; // publishing used this run's request budget
+      // YouTube title tests: every 10 minutes, for everyone (cheap when there's nothing to check)
+      if (minute % 10 === 7) { for (const env of tenants) { try { await runTitleTests(env); } catch (e) { console.error('title tests', env.TENANT, e); } } return; }
       // Background jobs: one user per minute, taking turns, so each run stays inside the free plan's limits
       const slot = Math.floor(_event.scheduledTime / 60000);
       const pick = (n) => tenants[n % tenants.length];

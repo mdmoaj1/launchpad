@@ -1,6 +1,7 @@
 import { mountInsights } from './insights.js';
 import { mountGrow } from './grow.js';
 import { mountChat } from './chat.js';
+import { mountEarn } from './earn.js';
 import { getBrandsList, getScope, mountScope, onScopeChange, scopeAccountIds, setScopeData } from './scope.js';
 // LaunchPad dashboard (no build step)
 const $ = (s, el = document) => el.querySelector(s);
@@ -38,6 +39,7 @@ const store = {
 let insights = null;
 let grow = null;
 let chat = null;
+let earn = null;
 let brands = [];
 const state = {
   accounts: [],
@@ -198,6 +200,7 @@ function setTab(name) {
   if (name === 'insights' && insights) insights.load();
   if (name === 'grow' && grow) grow.load();
   if (name === 'chat' && chat) chat.load();
+  if (name === 'earn' && earn) earn.load();
   window.scrollTo({ top: 0 });
 }
 document.addEventListener('click', (e) => {
@@ -629,6 +632,7 @@ function setWhen(w) {
   $$('#whenSeg button').forEach((b) => b.classList.toggle('active', b.dataset.when === w));
   $('#laterWrap').classList.toggle('hidden', w !== 'later');
   if (w === 'later' && !$('#when').value) $('#when').value = toInputValue(nextEt(19));
+  if (w === 'later') loadBestTimes();
   updateWhenInfo();
   updateSubmit();
 }
@@ -647,6 +651,7 @@ function updateWhenInfo() {
 
 // ---------------- Submit ----------------
 function updateSubmit() {
+  boostUpdate();
   const btn = $('#submitBtn');
   const n = selectedTargets().length;
   const ts = scheduledTs();
@@ -669,8 +674,9 @@ $('#submitBtn').addEventListener('click', async () => {
     accounts: selectedTargets().map((t) => t.acc.id),
     youtube: {
       privacy: $('#ytPrivacy').value, categoryId: $('#ytCategory').value, tags: $('#ytTags').value,
-      synthetic: $('#ytSynthetic').checked, madeForKids: $('#ytKids').checked,
+      synthetic: $('#ytSynthetic').checked, madeForKids: $('#ytKids').checked, titleB: $('#titleB').value.trim(),
     },
+    firstComment: $('#firstComment').value.trim(),
   };
   const btn = $('#submitBtn');
   btn.disabled = true;
@@ -684,7 +690,8 @@ $('#submitBtn').addEventListener('click', async () => {
 });
 
 function resetComposer() {
-  ['#title', '#caption', '#link', '#ytTags', '#aiTopic'].forEach((s) => ($(s).value = ''));
+  ['#title', '#caption', '#link', '#ytTags', '#aiTopic', '#firstComment', '#titleB'].forEach((s) => ($(s).value = ''));
+  $('#boostAiOut').innerHTML = '';
   $('#ytSynthetic').checked = false; $('#ytKids').checked = false;
   $('#when').value = '';
   $('#aiResult').classList.add('hidden');
@@ -1117,6 +1124,87 @@ async function loadMcp(justCreated) {
   } catch (e) { box.innerHTML = `<p class="error-text">${esc(e.message)}</p>`; }
 }
 
+// ---------------- Boost: score, AI fixes, best time ----------------
+const HOOK_WORDS = /\?|\d|\b(why|how|what|secret|never|nobody|truth|real|hidden|mystery|impossible|shocking)\b|কেন|কী|কিভাবে|রহস্য|গোপন|সত্যি/i;
+const CTA_WORDS = /follow|subscribe|comment|part 2|share|save|ফলো|সাবস্ক্রাইব|কমেন্ট|পর্ব/i;
+function boostUpdate() {
+  const box = $('#boostChecks'); if (!box) return;
+  const title = $('#title').value.trim(), cap = $('#caption').value, first = cap.split('\n')[0].trim();
+  const tags = (cap.match(/#[\p{L}\p{N}_]+/gu) || []).length;
+  const targets = selectedTargets(), yt = targets.some((t) => t.acc.platform === 'youtube');
+  const idsKey = targets.map((t) => t.acc.id).join(',');
+  if (state.when === 'later' && idsKey !== state.bestKey) { state.bestKey = idsKey; loadBestTimes(); }
+  $('#titleBWrap').classList.toggle('hidden', !yt || state.type === 'post');
+  const ts = state.when === 'later' ? scheduledTs() : null;
+  const best = state.bestHours || [];
+  const atBest = ts && best.length && best.some((h) => Math.abs(new Date(ts).getHours() - new Date(h.at).getHours()) === 0);
+  const checks = [
+    { ok: !!(state.media || state.type === 'post'), pts: 15, text: 'Video or image attached' },
+    { ok: title.length >= 20 && title.length <= 70, pts: 15, text: title ? (title.length > 70 ? `Shorten the title (${title.length}/70 characters)` : title.length < 20 ? 'Make the title a bit longer and more specific' : 'Title length is right') : 'Add a title' },
+    { ok: HOOK_WORDS.test(title), pts: 15, text: HOOK_WORDS.test(title) ? 'Title has a hook (question, number or curiosity)' : 'Add a hook to the title: a question, a number or a surprising word' },
+    { ok: first.length > 0 && first.length <= 80, pts: 10, text: first ? (first.length > 80 ? 'Make the caption’s first line shorter: it’s all most people see' : 'Caption opens with a short first line') : 'Write a first line for the caption' },
+    { ok: tags >= 3 && tags <= 8, pts: 15, text: tags < 3 ? `Add hashtags (${tags} now, aim for 3 to 8)` : tags > 8 ? `Too many hashtags (${tags}); keep 3 to 8` : `${tags} hashtags` },
+    { ok: CTA_WORDS.test(cap), pts: 5, text: CTA_WORDS.test(cap) ? 'Caption asks viewers to act' : 'Ask viewers to follow, comment or watch part 2' },
+    { ok: !!$('#firstComment').value.trim(), pts: 10, text: $('#firstComment').value.trim() ? 'First comment ready' : 'Add a first comment to start the conversation' },
+    { ok: state.when !== 'later' ? null : !!atBest, pts: 10, text: state.when !== 'later' ? 'Posting now (schedule for your best time to score higher)' : atBest ? 'Scheduled at one of your best hours' : 'Pick one of your best times below' },
+    ...(yt && state.type !== 'post' ? [{ ok: !!$('#titleB').value.trim(), pts: 5, text: $('#titleB').value.trim() ? 'YouTube title test is on' : 'Add a title B to test on YouTube' }] : []),
+  ];
+  const max = checks.reduce((s2, c) => s2 + c.pts, 0);
+  const got = checks.reduce((s2, c) => s2 + (c.ok ? c.pts : c.ok === null ? c.pts / 2 : 0), 0);
+  const score = Math.round((got / max) * 100);
+  $('#boostScore').textContent = `${score}`;
+  $('#boostScore').className = `boost-score ${score >= 80 ? 'hi' : score >= 55 ? 'mid' : 'lo'}`;
+  box.innerHTML = checks.map((c) => `<li class="${c.ok ? 'ok' : c.ok === null ? 'na' : ''}">${esc(c.text)}</li>`).join('');
+}
+['#title', '#caption', '#firstComment', '#titleB'].forEach((sel) => $(sel)?.addEventListener('input', boostUpdate));
+$('#when')?.addEventListener('change', boostUpdate);
+let bestTimer = null;
+function loadBestTimes() {
+  clearTimeout(bestTimer);
+  bestTimer = setTimeout(async () => {
+    const ids = selectedTargets().map((t) => t.acc.id);
+    const box = $('#bestTimes');
+    if (!ids.length) { box.classList.add('hidden'); return; }
+    try {
+      const r = await api(`/api/publish/besttime?accounts=${encodeURIComponent(ids.join(','))}`);
+      state.bestHours = r.slots;
+      box.innerHTML = `<span class="small muted">${r.source === 'your-posts' ? 'Your best times' : 'Good times to post'}:</span>` + r.slots.map((s2) => `<button type="button" class="chip best" data-best="${s2.at}">${esc(fmtLocal(s2.at))}${s2.lift ? ` <small>${s2.lift}×</small>` : ''}</button>`).join('');
+      box.classList.toggle('hidden', !r.slots.length);
+      boostUpdate();
+    } catch { box.classList.add('hidden'); }
+  }, 400);
+}
+$('#bestTimes')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-best]'); if (!b) return;
+  $('#when').value = toInputValue(+b.dataset.best); updateWhenInfo(); updateSubmit();
+});
+$('#boostAi')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const out = $('#boostAiOut');
+  btn.disabled = true; btn.textContent = 'Thinking…';
+  try {
+    const g = getScope();
+    const r = await api('/api/publish/improve', { method: 'POST', body: { title: $('#title').value, caption: $('#caption').value, type: state.type, platforms: [...new Set(selectedTargets().map((t) => t.acc.platform))], scope: g.type === 'all' ? 'all' : `${g.type}:${g.id}` } });
+    out.innerHTML = `<div class="ai-sugg">
+      ${r.titles.length ? `<span class="small muted">Tap a title to use it</span><div class="chips">${r.titles.map((t) => `<button type="button" class="chip" data-ai-title="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+      ${r.hookLine ? `<button type="button" class="linkbtn" data-ai-hook="${esc(r.hookLine)}">Start the caption with: “${esc(r.hookLine)}”</button>` : ''}
+      ${r.hashtags.length ? `<button type="button" class="linkbtn" data-ai-tags="${esc(r.hashtags.join(' '))}">Add hashtags: ${esc(r.hashtags.join(' '))}</button>` : ''}
+      ${r.firstComment ? `<button type="button" class="linkbtn" data-ai-first="${esc(r.firstComment)}">First comment: “${esc(r.firstComment)}”</button>` : ''}
+      ${r.titleB ? `<button type="button" class="linkbtn" data-ai-b="${esc(r.titleB)}">Title B: “${esc(r.titleB)}”</button>` : ''}
+      ${r.why ? `<small class="muted">${esc(r.why)}</small>` : ''}</div>`;
+  } catch (err) { out.innerHTML = `<p class="error-text">${esc(err.message)}</p>`; }
+  btn.disabled = false; btn.textContent = 'Fix with AI';
+});
+$('#boostAiOut')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.aiTitle) $('#title').value = b.dataset.aiTitle;
+  if (b.dataset.aiHook) $('#caption').value = `${b.dataset.aiHook}\n${$('#caption').value.replace(/^\s+/, '')}`;
+  if (b.dataset.aiTags) $('#caption').value = `${$('#caption').value.trimEnd()}\n\n${b.dataset.aiTags}`;
+  if (b.dataset.aiFirst) $('#firstComment').value = b.dataset.aiFirst;
+  if (b.dataset.aiB) $('#titleB').value = b.dataset.aiB;
+  b.classList.add('used'); updateCounts(); boostUpdate();
+});
+
 // ---------------- Grow → Publish ----------------
 function useIdea(i) {
   setType(i.format === 'long' ? 'long' : 'short');
@@ -1148,6 +1236,7 @@ async function boot() {
     insights = mountInsights({ api, toast, setTab });
     grow = mountGrow({ api, toast, useIdea });
     chat = mountChat({ api, toast });
+    earn = mountEarn({ api, toast });
   }
   quickTimes();
   ytSummary();
@@ -1159,7 +1248,7 @@ async function boot() {
   setTab(TABS.includes(tab) ? tab : 'insights');
 }
 
-const TABS = ['insights', 'grow', 'chat', 'compose', 'queue', 'accounts', 'settings'];
+const TABS = ['insights', 'grow', 'earn', 'chat', 'compose', 'queue', 'accounts', 'settings'];
 window.addEventListener('hashchange', () => {
   const t = location.hash.slice(1);
   if (TABS.includes(t) && $(`#tab-${t}`).classList.contains('hidden') && !$('#app').classList.contains('hidden')) setTab(t);

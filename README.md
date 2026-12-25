@@ -245,3 +245,17 @@ Before a user can connect accounts:
 - **Google:** add their email under OAuth consent screen → Test users while your Google app is in Testing.
 - **YouTube quota:** 10,000 units a day is shared by everyone (an upload costs 1,600). Ask Google for a quota increase before many people upload.
 - **Groq:** the free plan is shared; use a paid key as usage grows.
+
+## Earn
+
+- **Money:** live progress toward the YouTube Partner Program, for both the fan-funding tier and full ad revenue (subscribers, uploads, 12-month public watch hours or 90-day Shorts views), with a rough date at your current pace. Earnings show estimated revenue, RPM and CPM, a daily chart, top-earning videos, and earnings by topic (after Grow → Lab → Analyse), in USD, INR, EUR, GBP or BDT. **Reconnect YouTube once** so LaunchPad gets the `yt-analytics-monetary.readonly` permission.
+- **Media kit:** a public page at `/kit/<name>` with live totals (followers, 28-day views, engagement, platforms, top content, audience countries) and an optional sponsored-post price from your average views × your price per 1,000 views.
+- **Smart links:** short links at `/l/<name>` that count clicks by day, source (YouTube, Instagram, Facebook, …) and country. Link previews from bots aren't counted.
+
+## Smart publishing (Publish → Boost)
+
+- **Live score:** title, hook, first line, hashtags, call to action, first comment, best time, title test.
+- **Fix with AI:** better titles, a hook line, hashtags, a first comment and a title B, each applied with one tap.
+- **Best times** for the chosen accounts appear under Schedule.
+- **First comment:** posted right after the post goes live. YouTube needs the comment permission; Facebook and Instagram need `pages_manage_engagement` and `instagram_manage_comments`. If it fails, the post is unaffected.
+- **YouTube title test:** if a video is below 60% of the channel's usual first-day views at 24 hours, LaunchPad switches to title B. After 48 hours it keeps B if B holds at least 80% of A's earlier views-per-hour pace; otherwise it switches back. Checked every 10 minutes.

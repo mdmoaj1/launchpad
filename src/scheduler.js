@@ -4,6 +4,7 @@ import { publish as facebook } from './publishers/facebook.js';
 import { publish as instagram } from './publishers/instagram.js';
 import { publish as youtube } from './publishers/youtube.js';
 import { cronOrigin } from './util.js';
+import { postFirstComment } from './publishplus.js';
 
 const PUBLISHERS = { youtube, facebook, instagram };
 const MAX_ATTEMPTS = 3;
@@ -64,6 +65,11 @@ async function runTarget(env, base, row) {
     const r = await PUBLISHERS[row.platform](ctx);
 
     if (r.status === 'published') {
+      // Optional first comment: never fails the post, the outcome is kept for the queue
+      if (ctx.options.firstComment && r.remote_id && !ctx.state.firstComment) {
+        try { ctx.state.firstComment = { id: await postFirstComment(env, ctx.account, row.platform, r.remote_id, ctx.options.firstComment) }; }
+        catch (e) { ctx.state.firstComment = { error: String(e.message || e).slice(0, 200) }; }
+      }
       await env.DB.prepare(
         "UPDATE targets SET status = 'published', remote_id = ?, remote_url = ?, error = NULL, state = ?, locked_until = NULL, updated_at = ? WHERE id = ?"
       ).bind(r.remote_id || null, r.remote_url || null, JSON.stringify(ctx.state), now(), row.id).run();
